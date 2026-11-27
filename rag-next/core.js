@@ -343,13 +343,21 @@ function lineLabel(ctx, span) {
 const WHERE_Q = /^where\b/i;
 const ROLE_A = /\b(engineer|developer|intern|manager|analyst|designer|scientist|consultant|associate|director|lead|architect|officer|assistant)\b/i;
 const PAST_RANGE = /\b(?:19|20)\d{2}\s*[–—-]\s*(?:[A-Za-z]{3,9}\.?\s*)?(?:19|20)\d{2}\b/;
+// The thing being asked for: "Which programming languages does..." -> "languages"; "What is his CPI" -> "CPI".
+function headNoun(q) {
+  const s = q.trim().replace(/[?!.]+$/, "");
+  const m = s.match(/^(?:which|what|how many)\s+([\w\s'-]+?)\s+(?:does|did|do|is|are|was|were|has|have|can)\b/i)
+    || s.match(/^(?:what|which) (?:is|are|was|were) (?:his|her|their|its|the|my|our|your)\s+([\w\s'-]+?)(?:\s+(?:at|in|on|for|of|with)\b.*)?$/i);
+  return m ? toks(m[1]).pop() || null : null;
+}
 function typeFit(q, a, ctx, span, anchorToks = []) {
   let f = 1;
   if (ctx && span) {
     const label = lineLabel(ctx, span);
-    const skip = new Set(anchorToks);
+    const skip = new Set(anchorToks), head = headNoun(q);
     const qt = new Set(toks(q).filter(t => !GENERIC.has(t) && !skip.has(t)));
-    if (label && label.length <= 40 && !/\n/.test(a) && toks(label).some(t => qt.has(t))) f *= 20;
+    const lt = toks(label);
+    if (label && label.length <= 40 && !/\n/.test(a) && (head ? lt.includes(head) : lt.some(t => qt.has(t)))) f *= 20;
     if (CURRENT_Q.test(q)) f *= CURRENT_P.test(ctx) ? 2.5 : PAST_RANGE.test(ctx) ? 0.4 : 1;
   }
   if (WHERE_Q.test(q) && ROLE_A.test(a)) f *= 0.2;

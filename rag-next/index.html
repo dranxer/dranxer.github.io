@@ -87,6 +87,7 @@
   .quote{margin:14px 0 0;padding:2px 0 2px 16px;border-left:3px solid var(--hl);font:400 16px/1.65 var(--serif);color:var(--ink)}
   .quote cite{display:block;margin-top:6px;font:400 13px var(--sans);font-style:normal;color:var(--muted)}
   .quote + .quote{margin-top:10px}
+  .quote.block{font-size:15.5px;line-height:1.6}
   .meta{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--muted)}
   .chip{display:inline-flex;align-items:center;gap:6px;font-weight:500}
   .chip::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
@@ -211,7 +212,18 @@ const GENERAL_QS = ["What is this document about?"];
 const { structure, indexDoc, rank, evidence, phrase, intent, sectionsFor, yesNo, answerQuestion } = window.AP;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const tidy = s => s.replace(/\s*\n\s*/g, " ").trim();
+const tidy = s => s.replace(/(\w)-\s*\n\s*(?=[a-z])/g, "$1-").replace(/\s*\n\s*/g, " ").trim();
+// a passage body as display lines: entries and bullets on their own lines, wrapped lines joined back up
+function lines(text) {
+  const out = [];
+  for (const raw of text.split("\n")) {
+    const l = raw.trim(); if (!l) continue;
+    const prev = out[out.length - 1];
+    if (prev !== undefined && !/^[•●▪◦‣∙·*–-]/.test(l) && (/^[a-z(]/.test(l) || prev.length > 70)) out[out.length - 1] = prev.endsWith("-") && /^[a-z]/.test(l) ? prev + l : prev + " " + l;
+    else out.push(l);
+  }
+  return out;
+}
 const SMALL = /^(and|or|of|in|on|for|the|a|an|to|at|by|with|&)$/i;
 const title = s => !s ? "" : /[a-z]/.test(s) ? s : s.toLowerCase().split(" ").map((w, i) => i && SMALL.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 // let the status line repaint between steps (skipped in background tabs, where timers are throttled)
@@ -358,8 +370,9 @@ function scrollDown(el) { el.scrollIntoView({ behavior: matchMedia("(prefers-red
 function pending(a, text) { a.innerHTML = `<p class="pending"><span class="dots"><i></i><i></i><i></i></span>${esc(text)}</p>`; }
 
 function where(p) { return [p.section ? title(p.section) : "", doc.pages > 1 ? `page ${p.page}` : ""].filter(Boolean).join(", ") || doc.name; }
-function quote(ctx, range, span, p) {
+function quote(ctx, range, span, p, asBlock) {
   const s = range.start, e = range.end;
+  if (asBlock) return `<blockquote class="quote block">${lines(ctx.slice(s, e)).map(esc).join("<br>")}<cite>From ${esc(where(p))}</cite></blockquote>`;
   let body;
   if (span && span[0] >= s && span[1] <= e) {
     const before = ctx.slice(s, span[0]), after = ctx.slice(span[1], e);
@@ -418,7 +431,7 @@ async function respond(question, a) {
     const lead = secs.length ? `Here's what the document says under ${esc(secs.map(title).join(" and "))}:`
       : it.who && naming.length ? `Here's what the document lists for ${esc(it.topic)}:`
       : `Here's what the document says about ${esc(it.topic)}:`;
-    a.innerHTML = `<p class="say">${lead}</p>` + ps.map(p => quote(p.text, bodyRange(p), null, p)).join("");
+    a.innerHTML = `<p class="say">${lead}</p>` + ps.map(p => quote(p.text, bodyRange(p), null, p, true)).join("");
     return { kind: "about", sections: secs };
   }
   if (it.type === "yesno") {
@@ -439,7 +452,7 @@ async function respond(question, a) {
   res.anchorWords = question.replace(/[?!.]+$/, "").split(/\s+/).slice(1).filter(w => /^[A-Z0-9]/.test(w) && w !== "I");
   if (!best || res.confidence === "none") {
     const p = doc.passages[res.cands[0].i];
-    a.innerHTML = `<p class="say muted">I couldn't find a clear answer to that in this document. This is the closest passage I found:</p>` + quote(p.text, bodyRange(p), null, p) + trace(res);
+    a.innerHTML = `<p class="say muted">I couldn't find a clear answer to that in this document. This is the closest passage I found:</p>` + quote(p.text, bodyRange(p), null, p, true) + trace(res);
     return { kind: "none", res };
   }
   const p = doc.passages[best.i];
