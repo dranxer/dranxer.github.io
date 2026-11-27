@@ -370,7 +370,7 @@ function markIn(sentence, answer) {
   if (i < 0) return esc(sentence);
   return esc(sentence.slice(0, i)) + "<mark>" + esc(answer) + "</mark>" + esc(sentence.slice(i + answer.length));
 }
-function level(score) { return score >= 0.15 ? ["high", "High confidence"] : score >= 0.03 ? ["mid", "Medium confidence"] : ["low", "Low confidence"]; }
+const LEVELS = { high: ["high", "High confidence"], medium: ["mid", "Medium confidence"], low: ["low", "Low confidence"] };
 const bodyRange = p => ({ start: p.section ? p.section.length + 1 : 0, end: p.text.length });
 
 function trace(res) {
@@ -427,7 +427,7 @@ async function respond(question, a) {
   const res = await answerQuestion(doc, question, { embed, topK: TOP_K, qa: async (q, c) => { step++; pending(a, `Reading passage ${step} of ${n}…`); await yieldFrame(); return qa(q, c); } });
   const best = res.best;
   res.anchorWords = question.replace(/[?!.]+$/, "").split(/\s+/).slice(1).filter(w => /^[A-Z0-9]/.test(w) && w !== "I");
-  if (!best || best.reader < 0.005) {
+  if (!best || res.confidence === "none") {
     const p = doc.passages[res.cands[0].i];
     a.innerHTML = `<p class="say muted">I couldn't find a clear answer to that in this document. This is the closest passage I found:</p>` + quote(p.text, bodyRange(p), null, p) + trace(res);
     return { kind: "none", res };
@@ -435,14 +435,14 @@ async function respond(question, a) {
   const p = doc.passages[best.i];
   const ans = tidy(best.answer).replace(/[\s.,;:]+$/, "");
   let sentence = phrase(question, ans) || (ans.length < 80 ? ans.charAt(0).toUpperCase() + ans.slice(1) + "." : null);
-  const [cls, label] = level(best.reader);
+  const [cls, label] = LEVELS[res.confidence];
   const soften = s => /^(He|She|They|It|The|His|Her|Their|Its|This)\b/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
   if (sentence && cls === "low") sentence = "I'm not fully sure, but I think " + soften(sentence);
   const ev = best.span ? evidence(p.text, best.span) : bodyRange(p);
   a.innerHTML = (sentence ? `<p class="say${cls === "low" ? " muted" : ""}">${markIn(sentence, ans)}</p>` : `<p class="say">Here's the part of the document that answers it:</p>`) +
     quote(p.text, ev, best.span, p) +
-    `<div class="meta"><span class="chip ${cls}">${label}</span><span>${(100 * best.reader).toFixed(1)}% sure</span></div>` + trace(res);
-  return { kind: "answer", sentence, answer: ans, score: best.reader, res };
+    `<div class="meta"><span class="chip ${cls}">${label}</span><span>${best.i === res.ranked[0].i ? "Found in the top search result" : "Found in search result " + (res.ranked.findIndex(r => r.i === best.i) + 1)}</span></div>` + trace(res);
+  return { kind: "answer", sentence, answer: ans, score: best.reader, confidence: res.confidence, res };
 }
 
 async function send(question) {

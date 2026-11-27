@@ -315,8 +315,26 @@ const NUM_Q = /^(how (many|much|long|old)|by how much)\b|\b(rating|rank|score|cp
 const DATE_Q = /^when\b|\b(what|which) (year|date|month)\b/i;
 const NUMWORD = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|hundred|thousand|million|billion|dozen)\b/i;
 const DATEISH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|\b\d{4}\b|\d{1,2}[/-]\d{1,2}|\b(today|yesterday|present)\b/i;
-function typeFit(q, a) {
+const CURRENT_Q = /\b(current(ly)?|now|presently|at present|these days|today)\b|\b(does|do|is|are) \w+ (work|working|employed)\b/i;
+const CURRENT_P = /\b(present|current|now|ongoing|till date|to date)\b/i;
+// "Databases & Cloud | PostgreSQL, ..." or "CPI: 9.04": the label of the line the answer sits on.
+function lineLabel(ctx, span) {
+  const ls = ctx.lastIndexOf("\n", span[0] - 1) + 1, le = ctx.indexOf("\n", span[1]);
+  const line = ctx.slice(ls, le < 0 ? ctx.length : le), rel = span[0] - ls;
+  const segs = line.split(" | "); let off = 0, k = 0;
+  for (; k < segs.length; k++) { if (rel < off + segs[k].length + 3) break; off += segs[k].length + 3; }
+  const seg = segs[Math.min(k, segs.length - 1)] || "";
+  const m = seg.match(/^([^:]{1,40}):\s/);
+  return m ? m[1] : k > 0 ? segs[0] : "";
+}
+function typeFit(q, a, ctx, span) {
   let f = 1;
+  if (ctx && span) {
+    const label = lineLabel(ctx, span);
+    const qt = new Set(toks(q).filter(t => !GENERIC.has(t)));
+    if (label && label.length <= 40 && toks(label).some(t => qt.has(t))) f *= 8;
+    if (CURRENT_Q.test(q) && CURRENT_P.test(ctx)) f *= 2.5;
+  }
   if (ORG_Q.test(q) && !EDU_Q.test(q) && EDU_A.test(a)) f *= 0.25;
   if (EDU_Q.test(q) && EDU_A.test(a)) f *= 1.3;
   if (NUM_Q.test(q) && !NUMWORD.test(a)) f *= 0.3;
@@ -346,14 +364,26 @@ async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
     const ctx = doc.passages[r.i].text;
     const out = await qa(question, ctx);
     const span = out && out.answer ? locate(ctx, out.answer, question) : null;
+    if (span) {                                                    // close an unbalanced "(max 1525" -> "(max 1525)"
+      const a = ctx.slice(span[0], span[1]), close = ctx.slice(span[1], span[1] + 24).search(/[)\n]/);
+      if ((a.match(/\(/g) || []).length > (a.match(/\)/g) || []).length && close >= 0 && ctx.charAt(span[1] + close) === ")") span[1] += close + 1;
+    }
     const answer = span ? ctx.slice(span[0], span[1]) : (out ? out.answer.trim() : "");
-    const fit = answer ? typeFit(question, answer) : 0;
+    const fit = answer ? typeFit(question, answer, ctx, span) : 0;
     const anchorFit = anchored.length ? (hasAll(r.i) ? 1 : 0.2) : 1;
     cands.push({ ...r, ctx, raw: out ? out.answer : "", reader: out ? out.score : 0, span, answer, fit, anchorFit,
       final: (out ? out.score : 0) * fit * anchorFit * (0.75 + 0.25 * r.score / rmax) });
   }
   const best = cands.filter(c => c.answer).sort((a, b) => b.final - a.final)[0] || null;
-  return { best, cands, ranked, anchors: anc };
+  // How much to trust it: the reader's own score, backed up by the search agreeing and by named anchors.
+  let confidence = "none";
+  if (best) {
+    const supported = best.i === ranked[0].i && (anchored.length ? best.anchorFit === 1 : true);
+    const strong = supported && (anchored.length > 0 || best.fit > 1);
+    const r = best.reader;
+    confidence = r >= 0.15 || (r >= 0.03 && strong) ? "high" : r >= 0.03 || strong || (supported && r >= 0.01) ? "medium" : r >= (anchored.length && best.anchorFit === 1 ? 0.0005 : 0.005) ? "low" : "none";
+  }
+  return { best, cands, ranked, anchors: anc, confidence };
 }
 
 if (typeof window !== "undefined") Object.assign(window, { AP: { structure, buildBM25, rank, locate, evidence, phrase, answerQuestion, isHeading, intent, sectionsFor, yesNo, indexDoc, toks, typeFit, anchors } });
