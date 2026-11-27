@@ -329,7 +329,7 @@ const drop = $("drop");
 drop.addEventListener("drop", e => openFile(e.dataTransfer.files[0]));
 $("sample").onclick = async () => {
   const buf = new Uint8Array(await (await fetch("sample.pdf")).arrayBuffer());
-  buildIndex(buf, "sample.pdf (this project's README)", true);
+  buildIndex(buf, "design-notes.pdf (sample)", true);
 };
 SAMPLE_QS.forEach(q => { const b = document.createElement("button"); b.textContent = q; b.onclick = () => { $("q").value = q; ask(); }; $("examples").appendChild(b); });
 $("ask").onclick = ask;
