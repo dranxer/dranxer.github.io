@@ -123,9 +123,10 @@
   @media (prefers-reduced-motion:reduce){.say mark,.quote mark{animation:none;background-size:100% 100%}.dots i{animation:none;opacity:.6}}
 
   /* composer */
-  .composer{position:sticky;bottom:0;background:var(--page);border-top:1px solid var(--rule);padding:14px clamp(20px,5vw,52px) 18px;border-radius:0 0 4px 4px;display:flex;flex-direction:column;gap:10px}
+  .composer{position:sticky;bottom:0;background:var(--page);border-top:1px solid var(--rule);padding:14px clamp(20px,5vw,52px) 64px;border-radius:0 0 4px 4px;display:flex;flex-direction:column;gap:10px}
   .suggest{display:flex;flex-wrap:wrap;gap:6px}
   .suggest:empty{display:none}
+  @media (max-width:900px){.suggest{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * clamp(20px,5vw,52px));padding:0 clamp(20px,5vw,52px)}.suggest button{flex:none;white-space:nowrap}}
   .suggest button{font-size:13.5px;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer;text-align:left}
   .suggest button:hover{border-color:var(--pen);color:var(--pen)}
   .suggest button:disabled{opacity:.5;cursor:not-allowed}
@@ -211,8 +212,10 @@ const { structure, indexDoc, rank, evidence, phrase, intent, sectionsFor, yesNo,
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const tidy = s => s.replace(/\s*\n\s*/g, " ").trim();
-const title = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : "";
-const yieldFrame = () => new Promise(r => setTimeout(r, 16));   // lets the status line repaint; setTimeout keeps working in background tabs
+const SMALL = /^(and|or|of|in|on|for|the|a|an|to|at|by|with|&)$/i;
+const title = s => !s ? "" : /[a-z]/.test(s) ? s : s.toLowerCase().split(" ").map((w, i) => i && SMALL.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+// let the status line repaint between steps (skipped in background tabs, where timers are throttled)
+const yieldFrame = () => document.hidden ? Promise.resolve() : new Promise(r => setTimeout(r, 16));
 
 let doc = null, busy = false;
 
@@ -257,7 +260,7 @@ async function embed(texts) {
 }
 async function qa(question, context) {
   const { reader } = await loadModels();
-  return reader(question, context);
+  return reader(question, context, { top_k: 3, topk: 3 });       // a few candidate spans; core.js re-checks their type
 }
 
 // ---------- reading the PDF ----------
@@ -403,12 +406,17 @@ async function respond(question, a) {
     return { kind: "overview" };
   }
   if (it.type === "about") {
-    const secs = sectionsFor(doc, it.topic);
+    const secs = it.who ? [] : sectionsFor(doc, it.topic);
+    const want = AP.toks(it.topic);
+    const naming = want.length ? doc.passages.filter((p, i) => want.every(t => doc.bm25.docs[i].includes(t))) : [];
     let ps;
     if (secs.length) ps = doc.passages.filter(p => secs.includes(p.section)).slice(0, 4);
+    else if (naming.length) ps = naming.slice(0, 2);
     else { pending(a, "Searching the document…"); const [qv] = await embed([it.topic]); ps = rank(doc, qv, it.topic).slice(0, 2).map(r => doc.passages[r.i]); }
-    a.innerHTML = `<p class="say">Here's what the document says${secs.length ? ` under ${esc(secs.map(title).join(" and "))}` : ` about ${esc(it.topic)}`}:</p>` +
-      ps.map(p => quote(p.text, bodyRange(p), null, p)).join("");
+    const lead = secs.length ? `Here's what the document says under ${esc(secs.map(title).join(" and "))}:`
+      : it.who && naming.length ? `Here's what the document lists for ${esc(question.replace(/[?!.\s]+$/, "").match(/(?:at|in|for|with|during|on) (.+)$/i)[1])}:`
+      : `Here's what the document says about ${esc(it.topic)}:`;
+    a.innerHTML = `<p class="say">${lead}</p>` + ps.map(p => quote(p.text, bodyRange(p), null, p)).join("");
     return { kind: "about", sections: secs };
   }
   if (it.type === "yesno") {

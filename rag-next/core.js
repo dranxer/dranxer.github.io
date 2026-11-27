@@ -256,6 +256,8 @@ function intent(q) {
   if (/(what('s| is) (this|the) (document|doc|pdf|file|resume|cv|paper) about|^summari[sz]e|^(give me )?(a )?summary|^overview|what does (this|the) (document|doc|pdf|file) (cover|contain))/.test(s)) return { type: "overview" };
   const t = s.match(/^(?:can you |please )?(?:tell me (?:more )?about|describe|explain|what about|talk about|give me (?:details|more) (?:on|about)|details (?:on|about)|list|show me)\s+(.+)$/);
   if (t) return { type: "about", topic: t[1] };
+  const d = q.trim().replace(/[?!.\s]+$/, "").match(/^what (?:did|does|do) (\w+) (?:do|work on|build|handle) (?:at|in|for|with|during|on) (.+)$/i);
+  if (d) return { type: "about", topic: d[2], who: d[1] };
   if (/^(is|are|was|were|does|do|did|can|could|has|have|had|will|would|should)\b/.test(s)) return { type: "yesno" };
   return { type: "qa" };
 }
@@ -327,14 +329,20 @@ function lineLabel(ctx, span) {
   const m = seg.match(/^([^:]{1,40}):\s/);
   return m ? m[1] : k > 0 ? segs[0] : "";
 }
-function typeFit(q, a, ctx, span) {
+const WHERE_Q = /^where\b/i;
+const ROLE_A = /\b(engineer|developer|intern|manager|analyst|designer|scientist|consultant|associate|director|lead|architect|officer|assistant)\b/i;
+const PAST_RANGE = /\b(?:19|20)\d{2}\s*[–—-]\s*(?:[A-Za-z]{3,9}\.?\s*)?(?:19|20)\d{2}\b/;
+function typeFit(q, a, ctx, span, anchorToks = []) {
   let f = 1;
   if (ctx && span) {
     const label = lineLabel(ctx, span);
-    const qt = new Set(toks(q).filter(t => !GENERIC.has(t)));
-    if (label && label.length <= 40 && toks(label).some(t => qt.has(t))) f *= 8;
-    if (CURRENT_Q.test(q) && CURRENT_P.test(ctx)) f *= 2.5;
+    const skip = new Set(anchorToks);
+    const qt = new Set(toks(q).filter(t => !GENERIC.has(t) && !skip.has(t)));
+    if (label && label.length <= 40 && !/\n/.test(a) && toks(label).some(t => qt.has(t))) f *= 8;
+    if (CURRENT_Q.test(q)) f *= CURRENT_P.test(ctx) ? 2.5 : PAST_RANGE.test(ctx) ? 0.4 : 1;
   }
+  if (WHERE_Q.test(q) && ROLE_A.test(a)) f *= 0.2;
+  if (/\n/.test(a)) f *= 0.5;                                     // spans that run across lines are usually two fields glued together
   if (ORG_Q.test(q) && !EDU_Q.test(q) && EDU_A.test(a)) f *= 0.25;
   if (EDU_Q.test(q) && EDU_A.test(a)) f *= 1.3;
   if (NUM_Q.test(q) && !NUMWORD.test(a)) f *= 0.3;
@@ -362,24 +370,29 @@ async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
   const cands = [];
   for (const r of top) {
     const ctx = doc.passages[r.i].text;
-    const out = await qa(question, ctx);
-    const span = out && out.answer ? locate(ctx, out.answer, question) : null;
-    if (span) {                                                    // close an unbalanced "(max 1525" -> "(max 1525)"
-      const a = ctx.slice(span[0], span[1]), close = ctx.slice(span[1], span[1] + 24).search(/[)\n]/);
-      if ((a.match(/\(/g) || []).length > (a.match(/\)/g) || []).length && close >= 0 && ctx.charAt(span[1] + close) === ")") span[1] += close + 1;
-    }
-    const answer = span ? ctx.slice(span[0], span[1]) : (out ? out.answer.trim() : "");
-    const fit = answer ? typeFit(question, answer, ctx, span) : 0;
+    let outs = await qa(question, ctx);                            // the reader's top few spans for this passage
+    outs = (Array.isArray(outs) ? outs : [outs]).filter(o => o && o.answer);
     const anchorFit = anchored.length ? (hasAll(r.i) ? 1 : 0.2) : 1;
-    cands.push({ ...r, ctx, raw: out ? out.answer : "", reader: out ? out.score : 0, span, answer, fit, anchorFit,
-      final: (out ? out.score : 0) * fit * anchorFit * (0.75 + 0.25 * r.score / rmax) });
+    let pick = null;
+    for (const o of outs) {
+      const span = locate(ctx, o.answer, question);
+      if (span) {                                                  // close an unbalanced "(max 1525" -> "(max 1525)"
+        const a = ctx.slice(span[0], span[1]), close = ctx.slice(span[1], span[1] + 24).search(/[)\n]/);
+        if ((a.match(/\(/g) || []).length > (a.match(/\)/g) || []).length && close >= 0 && ctx.charAt(span[1] + close) === ")") span[1] += close + 1;
+      }
+      const answer = span ? ctx.slice(span[0], span[1]) : o.answer.trim();
+      const fit = typeFit(question, answer, ctx, span, anc);
+      const final = o.score * fit * anchorFit * (0.75 + 0.25 * r.score / rmax);
+      if (!pick || final > pick.final) pick = { raw: o.answer, reader: o.score, span, answer, fit, final };
+    }
+    cands.push({ ...r, ctx, anchorFit, ...(pick || { raw: "", reader: 0, span: null, answer: "", fit: 0, final: 0 }) });
   }
   const best = cands.filter(c => c.answer).sort((a, b) => b.final - a.final)[0] || null;
   // How much to trust it: the reader's own score, backed up by the search agreeing and by named anchors.
   let confidence = "none";
   if (best) {
     const supported = best.i === ranked[0].i && (anchored.length ? best.anchorFit === 1 : true);
-    const strong = supported && (anchored.length > 0 || best.fit > 1);
+    const strong = (supported && (anchored.length > 0 || best.fit > 1)) || best.fit >= 8;
     const r = best.reader;
     confidence = r >= 0.15 || (r >= 0.03 && strong) ? "high" : r >= 0.03 || strong || (supported && r >= 0.01) ? "medium" : r >= (anchored.length && best.anchorFit === 1 ? 0.0005 : 0.005) ? "low" : "none";
   }
