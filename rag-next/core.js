@@ -361,7 +361,11 @@ function typeFit(q, a, ctx, span, anchorToks = []) {
     if (CURRENT_Q.test(q)) f *= CURRENT_P.test(ctx) ? 2.5 : PAST_RANGE.test(ctx) ? 0.4 : 1;
   }
   if (WHERE_Q.test(q) && ROLE_A.test(a)) f *= 0.2;
-  if (/\n/.test(a)) f *= 0.5;                                     // spans that run across lines are usually two fields glued together
+  if (/\n/.test(a) && ctx && span) {                               // a span across a short "field" line glues two fields together;
+    const ls = ctx.lastIndexOf("\n", span[0] - 1) + 1, le = ctx.indexOf("\n", span[0]);  // across wrapped prose it is fine
+    const line = ctx.slice(ls, le < 0 ? ctx.length : le);
+    if (line.length < 60 || line.includes(" | ")) f *= 0.5;
+  }
   if (ORG_Q.test(q) && !EDU_Q.test(q) && EDU_A.test(a)) f *= 0.25;
   if (EDU_Q.test(q) && EDU_A.test(a)) f *= 1.3;
   if (NUM_Q.test(q) && !NUMWORD.test(a)) f *= 0.3;
