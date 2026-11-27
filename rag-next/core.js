@@ -138,7 +138,7 @@ function evidence(ctx, span) {
   while (endLine < ctx.length && !/[.!?]$/.test(ctx.slice(startLine, endLine).trim())) {
     const next = ctx.indexOf("\n", endLine + 1);
     const nextLine = ctx.slice(endLine + 1, next < 0 ? ctx.length : next).trim();
-    if (!nextLine || isBullet(nextLine) || isHeading(nextLine) || /^[A-Z]/.test(nextLine) && /[^,]$/.test(ctx.slice(startLine, endLine).trim()) && ctx.slice(startLine, endLine).trim().length < 70) break;
+    if (!nextLine || isBullet(nextLine) || isHeading(nextLine) || /^[A-Z]/.test(nextLine) && /[^,]$/.test(ctx.slice(startLine, endLine).trim()) && ctx.slice(ctx.lastIndexOf("\n", endLine - 1) + 1, endLine).trim().length < 70) break;
     endLine = next < 0 ? ctx.length : next;
   }
   let s = startLine, e = endLine;
