@@ -187,7 +187,7 @@
   function def(name, desc, fn){ CMD[name]={desc:desc, fn:fn}; }
 
   def('help','list available commands', function(){
-    var order=['about','whoami','experience','projects','skills','achievements','education',
+    var order=['about','whoami','experience','projects','demo','skills','achievements','education',
                'contact','resume','neofetch','tour','theme','clear'];
     var rows=order.map(function(n){
       return '  <span class="k">'+n.padEnd(13)+'</span><span class="dim">'+CMD[n].desc+'</span>';
@@ -296,6 +296,7 @@
       '\n\n<span class="dim">── more builds ──</span>\n\n'+
       more.map(fmt).join('\n\n')+
       '\n\n<span class="dim">→ run </span><span class="p">open '+ids[0]+'</span><span class="dim"> (or any id above) for details.</span>'+
+      '\n<span class="dim">→ run </span><span class="k">demo</span><span class="dim"> to try minikafka, minidb &amp; raftkv live in your browser.</span>'+
       '\n<span class="dim">→ also on </span><span class="p">github</span><span class="dim">: competitive-programming archives (LeetCode, CSES, SPOJ).</span>';
   });
 
@@ -305,7 +306,13 @@
     if(!p) return '<span class="err">open: unknown project \''+esc(id||'')+'\'</span>\n<span class="dim">try:</span> '+
       Object.keys(PROJECTS).map(function(k){return '<span class="p">'+k+'</span>';}).join('<span class="dim">, </span>');
     return '<span class="h">'+p.title+'</span>\n<span class="dim">'+p.tech+'</span>\n\n'+p.body+
-      '\n\n<span class="dim">repo:</span> '+repoLink(p.repo);
+      '\n\n<span class="dim">repo:</span> '+repoLink(p.repo)+
+      (p.feat?'\n<span class="dim">live:</span> <a class="p focusable" href="demo/#'+id+'" target="_blank" rel="noopener">dranxer.github.io/demo/#'+id+'</a> <span class="dim">— run it in your browser</span>':'');
+  });
+
+  def('demo','run my projects live in your browser', function(){
+    openUrl('demo/');
+    return '<span class="dim">opening</span> <a class="p focusable" href="demo/" target="_blank" rel="noopener">dranxer.github.io/demo</a> <span class="dim">— minikafka, minidb &amp; raftkv run live\nin your browser (real Python via WebAssembly): demos, benchmarks, tests and a SQL shell.</span>';
   });
 
   def('skills','my toolbox', function(){
@@ -448,7 +455,7 @@
   }
 
   // ---------- chips ----------
-  ['help','about','experience','projects','skills','achievements','contact','neofetch','tour'].forEach(function(c){
+  ['help','about','experience','projects','demo','skills','achievements','contact','neofetch','tour'].forEach(function(c){
     var b=document.createElement('button'); b.textContent=c;
     b.addEventListener('click', function(){ if(booting) return; run(c); focusCap(); });
     chipsBar.appendChild(b);
