@@ -3,22 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ask a PDF — retrieval + extractive QA in your browser</title>
-<meta name="description" content="Upload a PDF, ask a question, and get the exact sentence that answers it. MiniLM retrieval feeds a BERT SQuAD2 reader, running in your browser.">
+<title>Ask a PDF — chat with any document, answers quoted from the source</title>
+<meta name="description" content="Upload a PDF and ask questions in plain English. Every answer is quoted from the document with the passage it came from. Hybrid search plus a SQuAD 2.0 reader, running in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
 <style>
   :root{
-    --desk:#E9EDF2; --page:#FFFFFF; --ink:#1C2733; --muted:#5B6878; --rule:#D3DAE3;
-    --pen:#1F5FBF; --hl:#FFE14D; --hl-ink:#1C2733; --bad:#B42318; --good:#1E7A46;
+    --desk:#E9EDF2; --page:#FFFFFF; --ink:#1C2733; --muted:#5B6878; --rule:#D3DAE3; --soft:#F3F6F9;
+    --pen:#1F5FBF; --hl:#FFE14D; --hl-ink:#1C2733; --bad:#B42318; --good:#1E7A46; --warn:#9A6700;
     --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
     --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
     --shadow:0 1px 2px rgba(28,39,51,.06),0 8px 24px rgba(28,39,51,.08);
   }
   @media (prefers-color-scheme:dark){:root{
-    --desk:#12171E; --page:#1A212B; --ink:#E6EBF1; --muted:#93A0B0; --rule:#2A3440;
-    --pen:#8AB6FF; --hl:#E8C200; --hl-ink:#12171E; --bad:#FF8A80; --good:#6FD39B;
+    --desk:#12171E; --page:#1A212B; --ink:#E6EBF1; --muted:#93A0B0; --rule:#2A3440; --soft:#212A35;
+    --pen:#8AB6FF; --hl:#E8C200; --hl-ink:#12171E; --bad:#FF8A80; --good:#6FD39B; --warn:#E3B341;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
   }}
   *{box-sizing:border-box}
@@ -26,83 +26,117 @@
   body{margin:0;background:var(--desk);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
   a{color:var(--pen)}
   :focus-visible{outline:2px solid var(--pen);outline-offset:2px;border-radius:4px}
+  button{font:inherit}
 
-  .wrap{max-width:1120px;margin:0 auto;padding:40px 24px 64px}
-  header{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;margin-bottom:28px}
+  .wrap{max-width:1160px;margin:0 auto;padding:36px 24px 64px}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;margin-bottom:24px}
   h1{font:600 clamp(28px,4vw,40px)/1.1 var(--sans);letter-spacing:-.02em;margin:0 0 8px}
-  .lede{margin:0;color:var(--muted);max-width:60ch}
+  .lede{margin:0;color:var(--muted);max-width:62ch}
   .src{font-size:14px;color:var(--muted);text-decoration:none;border-bottom:1px solid var(--rule);padding-bottom:2px}
   .src:hover{color:var(--pen);border-color:var(--pen)}
 
-  .grid{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:28px;align-items:start}
+  .grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:28px;align-items:start}
   @media (max-width:900px){.grid{grid-template-columns:1fr}}
 
-  .panel{display:flex;flex-direction:column;gap:20px}
+  /* left column */
+  .panel{display:flex;flex-direction:column;gap:26px;position:sticky;top:20px}
+  @media (max-width:900px){.panel{position:static}}
   .group{display:flex;flex-direction:column;gap:10px}
-  .group h2{font:600 15px/1.3 var(--sans);margin:0}
-  .hint{font-size:13.5px;color:var(--muted);margin:0}
-
-  .drop{display:flex;flex-direction:column;align-items:flex-start;gap:6px;border:1.5px dashed var(--rule);border-radius:10px;padding:16px;background:transparent;cursor:pointer;transition:border-color .15s,background .15s;color:var(--ink);font:inherit;text-align:left;width:100%}
+  .group h2{font:600 15px/1.3 var(--sans);margin:0;color:var(--ink)}
+  .drop{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:4px;border:1.5px dashed var(--rule);border-radius:10px;padding:14px 16px;cursor:pointer;transition:border-color .15s,background .15s}
   .drop:hover,.drop.over{border-color:var(--pen);background:color-mix(in srgb,var(--pen) 6%,transparent)}
   .drop strong{font-weight:600}
   .drop span{font-size:13.5px;color:var(--muted)}
-  .drop input{display:none}
-  .linkbtn{background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--pen);cursor:pointer;text-decoration:underline;text-underline-offset:3px;align-self:flex-start}
+  .drop input{position:absolute;opacity:0;width:1px;height:1px}
+  .drop:focus-within{outline:2px solid var(--pen);outline-offset:2px}
+  .linkbtn{background:none;border:0;padding:0;font-size:14px;color:var(--pen);cursor:pointer;text-decoration:underline;text-underline-offset:3px;align-self:flex-start}
   .linkbtn:disabled{color:var(--muted);cursor:not-allowed;text-decoration:none}
+  .status{font-size:13.5px;color:var(--muted);min-height:1.3em;margin:0}
+  .status.err{color:var(--bad)}
+  .meter{height:3px;border-radius:2px;background:var(--rule);overflow:hidden;visibility:hidden}
+  .meter.on{visibility:visible}
+  .meter i{display:block;height:100%;width:0;background:var(--pen);transition:width .25s}
+  .retry{display:none}
+  .retry.on{display:inline}
 
-  .doc{display:none;font-size:14px;border-left:3px solid var(--pen);padding:2px 0 2px 12px}
+  .doc{display:none;border-left:3px solid var(--pen);padding:2px 0 2px 12px;font-size:14px}
   .doc.on{display:block}
-  .doc b{font-weight:600}
+  .doc b{font-weight:600;word-break:break-word}
+  .pipe{list-style:none;margin:10px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,1fr);gap:6px 14px;font-size:13px;color:var(--muted)}
+  .pipe li b{display:block;font:600 18px/1.2 var(--sans);color:var(--ink)}
 
-  .ask{display:flex;gap:8px}
-  .ask input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:8px;padding:11px 12px}
-  .ask input:focus{outline:none;border-color:var(--pen);box-shadow:0 0 0 3px color-mix(in srgb,var(--pen) 18%,transparent)}
-  .btn{font:600 15px var(--sans);color:#fff;background:var(--pen);border:0;border-radius:8px;padding:0 18px;cursor:pointer}
+  .how{font-size:14px;color:var(--muted)}
+  .how ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+  .how b{color:var(--ink);font-weight:600}
+  .how p{margin:10px 0 0}
+
+  /* right column: the conversation, on a sheet of paper */
+  .sheet{position:relative;background:var(--page);border-radius:4px;box-shadow:var(--shadow);display:flex;flex-direction:column;min-height:min(78vh,760px)}
+  .sheet::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--rule);border-radius:4px 0 0 4px}
+  .thread{flex:1;padding:36px clamp(20px,5vw,52px) 12px;display:flex;flex-direction:column;gap:30px}
+  .intro{font:400 19px/1.6 var(--serif);color:var(--muted);max-width:46ch;margin:0}
+  .intro strong{color:var(--ink);font-weight:600}
+
+  .turn{display:flex;flex-direction:column;gap:12px}
+  .q{align-self:flex-end;max-width:80%;margin:0;background:var(--soft);border:1px solid var(--rule);border-radius:14px 14px 4px 14px;padding:9px 14px;font-size:15.5px}
+  .a{max-width:68ch}
+  .say{font:400 21px/1.55 var(--serif);margin:0}
+  .say.muted{color:var(--muted)}
+  .say mark,.quote mark{color:var(--hl-ink);background:linear-gradient(transparent 8%,var(--hl) 8%,var(--hl) 92%,transparent 92%) no-repeat 0 0/0% 100%;padding:0 .08em;border-radius:2px;animation:sweep .7s .1s cubic-bezier(.2,.7,.2,1) forwards}
+  @keyframes sweep{to{background-size:100% 100%}}
+  .quote{margin:14px 0 0;padding:2px 0 2px 16px;border-left:3px solid var(--hl);font:400 16px/1.65 var(--serif);color:var(--ink)}
+  .quote cite{display:block;margin-top:6px;font:400 13px var(--sans);font-style:normal;color:var(--muted)}
+  .quote + .quote{margin-top:10px}
+  .quote.block{font-size:15.5px;line-height:1.6}
+  .meta{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--muted)}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+  .chip::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+  .chip.high{color:var(--good)} .chip.mid{color:var(--warn)} .chip.low{color:var(--muted)}
+
+  /* the walkthrough under each answer */
+  details.trace{margin-top:12px;border-top:1px solid var(--rule);padding-top:10px}
+  details.trace summary{cursor:pointer;font-size:14px;color:var(--pen);list-style:none;display:inline-flex;align-items:center;gap:6px}
+  details.trace summary::-webkit-details-marker{display:none}
+  details.trace summary::before{content:"";width:0;height:0;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+  details.trace[open] summary::before{transform:rotate(90deg)}
+  .steps{margin:12px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:14px;font-size:14px;color:var(--muted)}
+  .steps > li > b{color:var(--ink);font-weight:600}
+  .hits{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+  .hits li{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:12px;align-items:start;padding:8px 10px;border-radius:6px;background:var(--soft)}
+  .hits li.chosen,.reads li.chosen{outline:1.5px solid var(--hl);background:color-mix(in srgb,var(--hl) 14%,var(--page))}
+  .hits .txt{font:400 13.5px/1.5 var(--serif);color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+  .hits .txt small{display:block;font:500 12px var(--sans);color:var(--muted);margin-bottom:2px}
+  .bars{display:flex;flex-direction:column;gap:4px;font-size:11.5px}
+  .bars span{display:grid;grid-template-columns:58px 1fr;gap:6px;align-items:center}
+  .bars i{display:block;height:5px;border-radius:3px;background:var(--rule);position:relative;overflow:hidden}
+  .bars i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:var(--pen);border-radius:3px}
+  .reads{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .reads li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:6px 10px;border-radius:6px;background:var(--soft);color:var(--ink)}
+  .reads li span:last-child{color:var(--muted);font-variant-numeric:tabular-nums}
+  .reads small{color:var(--muted);font-size:12.5px}
+  @media (max-width:560px){.hits li{grid-template-columns:1fr}}
+
+  .pending{margin:0;font-size:14.5px;color:var(--muted);display:flex;align-items:center;gap:10px}
+  .dots{display:inline-flex;gap:4px}
+  .dots i{width:6px;height:6px;border-radius:50%;background:var(--pen);opacity:.25;animation:blink 1.2s infinite}
+  .dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+  @keyframes blink{40%{opacity:1}}
+  @media (prefers-reduced-motion:reduce){.say mark,.quote mark{animation:none;background-size:100% 100%}.dots i{animation:none;opacity:.6}}
+
+  /* composer */
+  .composer{position:sticky;bottom:0;background:var(--page);border-top:1px solid var(--rule);padding:14px clamp(20px,5vw,52px) 64px;border-radius:0 0 4px 4px;display:flex;flex-direction:column;gap:10px}
+  .suggest{display:flex;flex-wrap:wrap;gap:6px}
+  .suggest:empty{display:none}
+  @media (max-width:900px){.suggest{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * clamp(20px,5vw,52px));padding:0 clamp(20px,5vw,52px)}.suggest button{flex:none;white-space:nowrap}}
+  .suggest button{font-size:13.5px;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer;text-align:left}
+  .suggest button:hover{border-color:var(--pen);color:var(--pen)}
+  .suggest button:disabled{opacity:.5;cursor:not-allowed}
+  form.ask{display:flex;gap:8px;margin:0}
+  form.ask input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:8px;padding:11px 12px}
+  form.ask input:focus{outline:none;border-color:var(--pen);box-shadow:0 0 0 3px color-mix(in srgb,var(--pen) 18%,transparent)}
+  .btn{font-weight:600;font-size:15px;color:#fff;background:var(--pen);border:0;border-radius:8px;padding:0 20px;cursor:pointer}
   @media (prefers-color-scheme:dark){.btn{color:#0E141B}}
   .btn:disabled{opacity:.4;cursor:not-allowed}
-  .suggest{display:none;flex-wrap:wrap;gap:6px}
-  .suggest.on{display:flex}
-  .suggest button{font:inherit;font-size:13.5px;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer}
-  .suggest button:hover{border-color:var(--pen);color:var(--pen)}
-
-  .status{font-size:14px;color:var(--muted);min-height:1.4em}
-  .status.err{color:var(--bad)}
-  .meter{height:3px;border-radius:2px;background:var(--rule);overflow:hidden;display:none}
-  .meter.on{display:block}
-  .meter i{display:block;height:100%;width:0;background:var(--pen);transition:width .25s}
-
-  .answer{display:none;background:var(--page);border-radius:12px;padding:18px 18px 16px;box-shadow:var(--shadow)}
-  .answer.on{display:block}
-  .answer h2{font:500 13.5px var(--sans);color:var(--muted);margin:0 0 6px}
-  .answer p.a{font:600 22px/1.3 var(--sans);letter-spacing:-.01em;margin:0 0 14px}
-  .conf{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
-  .conf .bar{height:6px;border-radius:3px;background:var(--rule);overflow:hidden}
-  .conf .bar i{display:block;height:100%;background:var(--good)}
-  .conf .bar i.low{background:var(--muted)}
-  .answer p.a.low{color:var(--muted)}
-  .lownote{display:none;margin:12px 0 0;font-size:13.5px;color:var(--muted)}
-  .lownote.on{display:block}
-
-  /* the page: the passage the answer was read from */
-  .sheet{position:relative;background:var(--page);border-radius:4px;box-shadow:var(--shadow);padding:44px clamp(24px,5vw,56px) 52px;min-height:420px}
-  .sheet::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--rule);border-radius:4px 0 0 4px}
-  .sheet .where{font-size:13px;color:var(--muted);margin:0 0 18px}
-  .passage{font:400 19px/1.75 var(--serif);margin:0;white-space:pre-wrap;max-width:68ch}
-  .passage mark{color:var(--hl-ink);background:linear-gradient(transparent 8%,var(--hl) 8%,var(--hl) 92%,transparent 92%) no-repeat 0 0/0% 100%;padding:0 .08em;border-radius:2px;animation:sweep .7s .1s cubic-bezier(.2,.7,.2,1) forwards}
-  @keyframes sweep{to{background-size:100% 100%}}
-  @media (prefers-reduced-motion:reduce){.passage mark{animation:none;background-size:100% 100%}}
-  .empty{color:var(--muted);font:400 18px/1.6 var(--serif);max-width:42ch}
-  .others{margin-top:20px;display:none}
-  .others.on{display:block}
-  .others h3{font:500 13.5px var(--sans);color:var(--muted);margin:0 0 8px}
-  .others ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px}
-  .others li{font:400 15px/1.6 var(--serif);color:var(--muted)}
-
-  .how{margin-top:40px;border-top:1px solid var(--rule);padding-top:22px;font-size:14px;color:var(--muted)}
-  .how h2{font:600 15px var(--sans);color:var(--ink);margin:0 0 12px}
-  .how ol{margin:0;padding-left:20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 28px}
-  .how b{color:var(--ink);font-weight:600}
-  .how p{margin:14px 0 0;max-width:80ch}
 </style>
 </head>
 <body>
@@ -110,66 +144,56 @@
   <header>
     <div>
       <h1>Ask a PDF</h1>
-      <p class="lede">Upload a document, ask a question, and get the exact words that answer it, highlighted where they appear. Everything runs in your browser; the PDF never leaves this tab.</p>
+      <p class="lede">Load a document and ask about it in plain English. Each answer quotes the line it came from, and you can open the steps that found it. Everything runs in your browser, so the PDF never leaves this tab.</p>
     </div>
     <a class="src" href="https://github.com/dranxer/pdf-qa-rag" target="_blank" rel="noopener">Source on GitHub</a>
   </header>
 
   <div class="grid">
-    <section class="panel" aria-label="Ask a question">
-      <div class="group">
-        <h2>Document</h2>
+    <aside class="panel">
+      <section class="group" aria-labelledby="h-doc">
+        <h2 id="h-doc">Document</h2>
         <label class="drop" id="drop">
           <input type="file" id="file" accept="application/pdf,.pdf">
           <strong>Choose a PDF or drop it here</strong>
-          <span>Text PDFs up to 20 MB</span>
+          <span>Text PDFs up to 20 MB, such as a resume or a report</span>
         </label>
-        <button class="linkbtn" id="sample">Use the sample PDF instead</button>
+        <button class="linkbtn" id="sample" type="button">Use the sample PDF instead</button>
         <div class="doc" id="doc"></div>
         <div class="meter" id="bar"><i id="barfill"></i></div>
-        <div class="status" id="imsg" role="status">The first run downloads two models (about 130 MB). Your browser keeps them for next time.</div>
-      </div>
+        <p class="status" id="imsg" role="status">Getting the models ready…</p>
+        <button class="linkbtn retry" id="retry" type="button">Try again</button>
+      </section>
 
-      <div class="group">
-        <h2>Question</h2>
-        <div class="ask">
-          <input id="q" placeholder="What does the document say about…" autocomplete="off" aria-label="Question">
+      <section class="group how" aria-labelledby="h-how">
+        <h2 id="h-how">How it works</h2>
+        <ol>
+          <li><b>Extract</b> the text of each page with pdf.js.</li>
+          <li><b>Split</b> it into passages along the document's own sections and entries.</li>
+          <li><b>Search</b> by meaning (all-MiniLM-L6-v2 embeddings) and by exact words (BM25), blended.</li>
+          <li><b>Read</b> the top 4 passages with RoBERTa fine-tuned on SQuAD 2.0, and keep the span it is most confident about.</li>
+          <li><b>Reply</b> in a full sentence built around that exact span, with the source line quoted.</li>
+        </ol>
+        <p>This is the in-browser edition of a FastAPI, LangChain and FAISS service. The server code, CLI and Dockerfile are in the repository.</p>
+      </section>
+    </aside>
+
+    <main class="sheet" aria-label="Conversation">
+      <div class="thread" id="thread" aria-live="polite">
+        <p class="intro">Load a PDF on the left, or use the sample, then ask anything about it. <strong>Answers come straight from the document</strong>, with the line they were taken from.</p>
+      </div>
+      <div class="composer">
+        <div class="suggest" id="suggest"></div>
+        <form class="ask" id="askform" autocomplete="off">
+          <input id="q" placeholder="Load a document to start" aria-label="Your question" disabled>
           <button class="btn" id="ask" disabled>Ask</button>
-        </div>
-        <div class="suggest" id="examples"></div>
-        <div class="status" id="amsg" role="status"></div>
+        </form>
       </div>
-
-      <div class="answer" id="result" aria-live="polite">
-        <h2>Answer</h2>
-        <p class="a" id="ans"></p>
-        <div class="conf"><span>Reader confidence</span><span class="bar"><i id="confbar"></i></span><span id="conf"></span></div>
-        <p class="lownote" id="lownote">Low confidence: the document may not answer this directly. Check the highlighted passage, or rephrase the question.</p>
-      </div>
-    </section>
-
-    <section aria-label="Source passage">
-      <article class="sheet">
-        <p class="where" id="where">Source passage</p>
-        <p class="passage" id="src"><span class="empty">The passage your answer comes from will appear here, with the answer highlighted.</span></p>
-        <div class="others" id="others"><h3>Other passages the search returned</h3><ol id="olist"></ol></div>
-      </article>
-    </section>
+    </main>
   </div>
-
-  <section class="how">
-    <h2>How it works</h2>
-    <ol>
-      <li><b>Extract</b> the text of every page with pdf.js.</li>
-      <li><b>Chunk</b> it into 800-character pieces with 120 characters of overlap.</li>
-      <li><b>Embed</b> each chunk with all-MiniLM-L6-v2.</li>
-      <li><b>Retrieve</b> the 4 chunks closest to the question by cosine similarity.</li>
-      <li><b>Read</b> each with a BERT model fine-tuned on SQuAD 2.0 and keep the best answer span.</li>
-    </ol>
-    <p>This is the browser build of a FastAPI + LangChain + FAISS service; the server code, CLI and Docker setup are in the repository.</p>
-  </section>
 </div>
 
+<script src="core.js"></script>
 <script type="module">
 import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 import * as pdfjs from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
@@ -177,182 +201,304 @@ pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4
 env.allowLocalModels = false;
 
 const EMBED_MODEL = "Xenova/all-MiniLM-L6-v2";
-const READER_MODEL = "onnx-community/bert-base-uncased-squad2-ONNX";
-const CHUNK_SIZE = 800, CHUNK_OVERLAP = 120, TOP_K = 4;
-const SEPARATORS = ["\n\n", "\n", ". ", " ", ""];
+const READER_MODEL = "onnx-community/roberta-base-squad2-ONNX";
+const TOP_K = 4;
 const SAMPLE_QS = ["Which vector store is used for retrieval?", "What is the reader model fine-tuned on?",
-  "Which framework serves the API?", "What does the system return with every answer?"];
+  "How many chunks are retrieved?", "Which framework serves the API?", "What can't the reader do?"];
+const RESUME_QS = ["Where does the candidate currently work?", "Where did the candidate do their internship?",
+  "Which programming languages does the candidate know?", "Which university did the candidate graduate from?", "Tell me about their projects"];
+const GENERAL_QS = ["What is this document about?"];
 
+const { structure, indexDoc, rank, evidence, phrase, intent, sectionsFor, yesNo, answerQuestion } = window.AP;
 const $ = id => document.getElementById(id);
-let extractor = null, reader = null, index = null;   // index = {chunks, vecs, name}
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const tidy = s => s.replace(/(\w)-\s*\n\s*(?=[a-z])/g, "$1-").replace(/\s*\n\s*/g, " ").trim();
+// a passage body as display lines: entries and bullets on their own lines, wrapped lines joined back up
+function lines(text) {
+  const out = [];
+  for (const raw of text.split("\n")) {
+    const l = raw.trim(); if (!l) continue;
+    const prev = out[out.length - 1];
+    if (prev !== undefined && !/^[•●▪◦‣∙·*–-]/.test(l) && (/^[a-z(]/.test(l) || prev.length > 70)) out[out.length - 1] = prev.endsWith("-") && /^[a-z]/.test(l) ? prev + l : prev + " " + l;
+    else out.push(l);
+  }
+  return out;
+}
+const SMALL = /^(and|or|of|in|on|for|the|a|an|to|at|by|with|&)$/i;
+const title = s => !s ? "" : /[a-z]/.test(s) ? s : s.toLowerCase().split(" ").map((w, i) => i && SMALL.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+// let the status line repaint between steps (skipped in background tabs, where timers are throttled)
+const yieldFrame = () => document.hidden ? Promise.resolve() : new Promise(r => setTimeout(r, 16));
 
-function msg(id, text, cls) { const m = $(id); m.textContent = text; m.className = "status" + (cls ? " " + cls : ""); }
-function busy(b) { $("ask").disabled = b || !index; $("sample").disabled = b; $("file").disabled = b; }
+let doc = null, busy = false;
+
+// ---------- models: load once, in the background, with retry ----------
+let models = null;
+function msg(text, cls) { const m = $("imsg"); m.textContent = text; m.className = "status" + (cls ? " " + cls : ""); }
 function bar(p) { $("bar").classList.toggle("on", p != null); $("barfill").style.width = (p || 0) + "%"; }
-function locate(ctx, ans) {
-  const keep = /[\p{L}\p{N}]/u;
-  const target = Array.from(ans.toLowerCase()).filter(c => keep.test(c)).join("");
-  if (!target) return null;
-  let flat = ""; const pos = [];
-  for (let i = 0; i < ctx.length; i++) { const c = ctx.charAt(i); if (keep.test(c)) { flat += c.toLowerCase(); pos.push(i); } }
-  const at = flat.indexOf(target);
-  if (at < 0) return null;
-  return [pos.at(at), pos.at(at + target.length - 1) + 1];
+function loadModels() {
+  if (models) return models;
+  const files = {};
+  const prog = p => {
+    if (p.status !== "progress" || !p.file || !/\.onnx/.test(p.file)) return;
+    files[p.name + p.file] = [p.loaded || 0, p.total || 0];
+    const v = Object.values(files), got = v.reduce((a, x) => a + x[0], 0), tot = v.reduce((a, x) => a + x[1], 0);
+    if (tot) { bar(100 * got / tot); if (!doc) msg(`Downloading the models, ${Math.round(got / 1e6)} of ${Math.round(tot / 1e6)} MB. Your browser keeps them for next time.`); }
+  };
+  models = Promise.all([
+    pipeline("feature-extraction", EMBED_MODEL, { dtype: "q8", progress_callback: prog }),
+    pipeline("question-answering", READER_MODEL, { dtype: "q8", progress_callback: prog }),
+  ]).then(([extractor, reader]) => {
+    bar(null); $("retry").classList.remove("on");
+    if (!doc && !busy) msg("Models ready. Load a PDF to begin.");
+    return { extractor, reader };
+  }).catch(e => {
+    models = null; bar(null);
+    msg("The models couldn't be downloaded. Check your connection, then try again.", "err");
+    $("retry").classList.add("on");
+    throw e;
+  });
+  return models;
 }
-function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+$("retry").onclick = () => { $("retry").classList.remove("on"); msg("Getting the models ready…"); loadModels().catch(() => {}); };
 
-function progress(label) {
-  return p => { if (p.status === "progress" && p.file && /onnx/.test(p.file)) { bar(p.progress); msg("imsg", `Downloading the ${label}… ${Math.round(p.progress)}%`); } };
+async function embed(texts) {
+  const { extractor } = await loadModels();
+  const out = [];
+  for (let i = 0; i < texts.length; i += 16) {
+    const t = await extractor(texts.slice(i, i + 16), { pooling: "mean", normalize: true });
+    out.push(...t.tolist().map(v => Float32Array.from(v)));
+  }
+  return out;
 }
-async function getExtractor() {
-  if (!extractor) extractor = await pipeline("feature-extraction", EMBED_MODEL, { dtype: "q8", progress_callback: progress("search model") });
-  return extractor;
-}
-async function getReader() {
-  if (!reader) reader = await pipeline("question-answering", READER_MODEL, { dtype: "q8", progress_callback: progress("reading model") });
-  return reader;
+async function qa(question, context) {
+  const { reader } = await loadModels();
+  return reader(question, context, { top_k: 3, topk: 3 });       // a few candidate spans; core.js re-checks their type
 }
 
+// ---------- reading the PDF ----------
 async function extractText(buf) {
   const pdf = await pdfjs.getDocument({ data: buf }).promise;
   const pages = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const tc = await (await pdf.getPage(i)).getTextContent();
-    pages.push(tc.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(""));
-  }
-  return { text: pages.join("\n\n").trim(), pages: pdf.numPages };
-}
-
-// Same algorithm as LangChain's RecursiveCharacterTextSplitter (verified chunk-for-chunk)
-function merge(splits, sep) {
-  const docs = []; let cur = [], total = 0;
-  for (const d of splits) {
-    const extra = cur.length ? sep.length : 0;
-    if (total + d.length + extra > CHUNK_SIZE && cur.length) {
-      const doc = cur.join(sep).trim(); if (doc) docs.push(doc);
-      while (total > CHUNK_OVERLAP || (total + d.length + (cur.length ? sep.length : 0) > CHUNK_SIZE && total > 0)) {
-        total -= cur[0].length + (cur.length > 1 ? sep.length : 0); cur.shift();
-      }
+    let out = "", lastY = null, lastEnd = null;
+    for (const it of tc.items) {
+      const [, , , , x, y] = it.transform || [];
+      const newLine = lastY != null && y != null && Math.abs(y - lastY) > 2;
+      if (newLine && !out.endsWith("\n")) out += "\n";
+      // a wide gap on the same line is a column break (e.g. "Company      City, Country"): keep the two apart
+      else if (!newLine && lastEnd != null && it.str.trim() && x - lastEnd > Math.max(24, 2.5 * (it.height || 10)) && !out.endsWith("\n")) out += " | ";
+      out += it.str;
+      if (it.hasEOL) out += "\n";
+      if (y != null) lastY = y;
+      if (x != null && it.str.trim()) lastEnd = x + (it.width || 0);
+      if (it.hasEOL) lastEnd = null;
     }
-    cur.push(d); total += d.length + (cur.length > 1 ? sep.length : 0);
+    pages.push(out);
   }
-  const doc = cur.join(sep).trim(); if (doc) docs.push(doc);
-  return docs;
-}
-function splitText(text, seps) {
-  let sep = seps.at(-1), rest = [];
-  for (let i = 0; i < seps.length; i++) {
-    if (seps.at(i) === "") { sep = ""; break; }
-    if (text.includes(seps.at(i))) { sep = seps.at(i); rest = seps.slice(i + 1); break; }
-  }
-  const pieces = sep ? text.split(sep) : Array.from(text);
-  const out = [], good = [];
-  for (const s of pieces) {
-    if (s.length < CHUNK_SIZE) good.push(s);
-    else {
-      if (good.length) { out.push(...merge(good, sep)); good.length = 0; }
-      out.push(...(rest.length ? splitText(s, rest) : [s]));
-    }
-  }
-  if (good.length) out.push(...merge(good, sep));
-  return out;
+  return { text: pages.join("\n\f\n").trim(), pages: pdf.numPages };
 }
 
-async function embed(texts) {
-  const ex = await getExtractor();
-  const out = await ex(texts, { pooling: "mean", normalize: true });
-  return out.tolist().map(v => Float32Array.from(v));
+function setBusy(b) {
+  busy = b;
+  $("ask").disabled = b || !doc; $("q").disabled = !doc;
+  $("sample").disabled = b; $("file").disabled = b;
+  document.querySelectorAll(".suggest button").forEach(x => x.disabled = b);
 }
 
-function resetSheet(text) {
-  $("where").textContent = "Source passage";
-  $("src").innerHTML = `<span class="empty">${esc(text)}</span>`;
-  $("others").classList.remove("on"); $("result").classList.remove("on");
+async function loadText(text, name, pages, kind) {
+  const { passages } = structure(text);
+  if (!passages.length) throw new Error("No readable text was found in this PDF.");
+  msg(`Indexing ${passages.length} passages…`);
+  const vecs = await embed(passages.map(p => p.text));
+  doc = indexDoc(passages, vecs);
+  doc.name = name; doc.pages = pages;
+  const resume = doc.sections.some(s => /experience|education|skills/i.test(s));
+  $("doc").innerHTML = `<b>${esc(name)}</b>
+    <ul class="pipe">
+      <li><b>${pages}</b>page${pages > 1 ? "s" : ""} read</li>
+      <li><b>${doc.sections.length || 1}</b>section${doc.sections.length === 1 ? "" : "s"} found</li>
+      <li><b>${passages.length}</b>passages indexed</li>
+      <li><b>${doc.vocab.size}</b>distinct terms</li>
+    </ul>`;
+  $("doc").classList.add("on");
+  msg("Ready. Ask a question in the box on the right.");
+  const qs = kind === "sample" ? SAMPLE_QS : resume ? RESUME_QS : GENERAL_QS;
+  $("suggest").innerHTML = "";
+  qs.forEach(q => { const b = document.createElement("button"); b.type = "button"; b.textContent = q; b.onclick = () => send(q); $("suggest").appendChild(b); });
+  $("q").placeholder = "Ask a question about this document";
+  $("thread").innerHTML = "";
+  say(null, `<p class="say">I've read <strong>${esc(name)}</strong>. Ask me anything about it, for example ${resume ? "where the candidate works or what they built" : "a name, a number or a definition from it"}.</p>`);
+  return doc;
 }
 
-async function buildIndex(buf, name, isSample) {
-  busy(true); resetSheet("Reading the document…"); $("doc").classList.remove("on");
+async function openBuffer(buf, name, kind) {
+  if (busy) return;
+  setBusy(true); bar(null); $("doc").classList.remove("on");
   try {
-    msg("imsg", "Extracting text…");
+    msg("Reading the PDF…");
     const { text, pages } = await extractText(buf);
-    if (!text) throw new Error("This PDF has no selectable text (it may be a scan). Try a PDF you can copy text from.");
-    const chunks = splitText(text, SEPARATORS);
-    const vecs = [];
-    for (let i = 0; i < chunks.length; i += 16) {
-      msg("imsg", `Indexing passages ${i + 1}–${Math.min(i + 16, chunks.length)} of ${chunks.length}…`);
-      vecs.push(...await embed(chunks.slice(i, i + 16)));
-      bar(100 * Math.min(i + 16, chunks.length) / chunks.length);
-    }
-    index = { chunks, vecs, name };
-    msg("imsg", "Loading the reading model…");
-    await getReader();
-    bar(null);
-    $("doc").innerHTML = `<b>${esc(name)}</b><br>${pages} page${pages > 1 ? "s" : ""}, ${chunks.length} passage${chunks.length > 1 ? "s" : ""} indexed`;
-    $("doc").classList.add("on");
-    msg("imsg", "");
-    resetSheet("Ask a question to see where the answer comes from.");
-    $("examples").classList.toggle("on", !!isSample);
-    $("q").focus();
-  } catch (e) { bar(null); index = null; msg("imsg", e.message || String(e), "err"); resetSheet("No document loaded."); }
-  busy(false);
-}
-
-async function ask() {
-  const q = $("q").value.trim(); if (!q || !index) return;
-  busy(true); msg("amsg", "Searching the document and reading the best passages…");
-  try {
-    const [qv] = await embed([q]);
-    const scored = index.vecs.map((v, i) => { let s = 0; for (let k = 0; k < v.length; k++) s += v.at(k) * qv.at(k); return { i, s }; })
-      .sort((a, b) => b.s - a.s).slice(0, TOP_K);
-    const qa = await getReader();
-    let best = null; const all = [];
-    for (const { i, s } of scored) {
-      const ctx = index.chunks.at(i);
-      const r = await qa(q, ctx);
-      const cand = { answer: r.answer, score: r.score, ctx, i, sim: s };
-      all.push(cand);
-      if (!best || cand.score > best.score) best = cand;
-    }
-    // The reader returns lower-cased, re-tokenized text ("gmail. com"), so locate it in the
-    // original passage by comparing letters and digits only, and show the original words.
-    const span = locate(best.ctx, best.answer);
-    const shown = span ? best.ctx.slice(span[0], span[1]) : best.answer.trim();
-    const pct = Math.round(best.score * 1000) / 10;
-    const low = best.score < 0.05;
-    $("ans").textContent = shown || "No answer found in the retrieved passages.";
-    $("ans").classList.toggle("low", low);
-    $("lownote").classList.toggle("on", low);
-    $("conf").textContent = `${pct}%`; $("confbar").style.width = `${Math.max(2, Math.min(100, pct))}%`;
-    $("confbar").classList.toggle("low", low);
-    $("result").classList.add("on");
-    $("where").textContent = `Passage ${best.i + 1} of ${index.chunks.length} in ${index.name}`;
-    $("src").innerHTML = span ? esc(best.ctx.slice(0, span[0])) + "<mark>" + esc(shown) + "</mark>" + esc(best.ctx.slice(span[1])) : esc(best.ctx);
-    const rest = all.filter(c => c !== best);
-    $("olist").innerHTML = rest.map(c => `<li>${esc(c.ctx.slice(0, 220))}${c.ctx.length > 220 ? "…" : ""}</li>`).join("");
-    $("others").classList.toggle("on", rest.length > 0);
-    msg("amsg", "");
-  } catch (e) { msg("amsg", e.message || String(e), "err"); }
-  busy(false);
+    if (text.replace(/\s/g, "").length < 20) throw new Error("This PDF has no selectable text (it may be a scanned image). Try a PDF you can copy text from.");
+    msg("Getting the models ready…");
+    await loadModels();
+    await loadText(text, name, pages, kind);
+  } catch (e) {
+    doc = null;
+    msg(e && e.message && !/fetch|network/i.test(e.message) ? e.message : "Couldn't open this PDF. Try another file.", "err");
+  }
+  setBusy(false);
+  if (doc) $("q").focus();
 }
 
 async function openFile(f) {
   if (!f) return;
-  if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { msg("imsg", "That isn't a PDF. Choose a .pdf file.", "err"); return; }
-  if (f.size > 20 * 1024 * 1024) { msg("imsg", "This PDF is over 20 MB. Choose a smaller file.", "err"); return; }
-  buildIndex(new Uint8Array(await f.arrayBuffer()), f.name, false);
+  if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { msg("That isn't a PDF. Choose a .pdf file.", "err"); return; }
+  if (f.size > 20 * 1024 * 1024) { msg("This PDF is over 20 MB. Choose a smaller file.", "err"); return; }
+  openBuffer(new Uint8Array(await f.arrayBuffer()), f.name, "upload");
 }
-$("file").addEventListener("change", e => openFile(e.target.files[0]));
+
+// ---------- the conversation ----------
+function addTurn(question) {
+  const t = document.createElement("article"); t.className = "turn";
+  if (question) { const q = document.createElement("p"); q.className = "q"; q.textContent = question; t.appendChild(q); }
+  const a = document.createElement("div"); a.className = "a"; t.appendChild(a);
+  $("thread").appendChild(t);
+  return a;
+}
+function say(question, html) { const a = addTurn(question); a.innerHTML = html; return a; }
+function scrollDown(el) { el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" }); }
+function pending(a, text) { a.innerHTML = `<p class="pending"><span class="dots"><i></i><i></i><i></i></span>${esc(text)}</p>`; }
+
+function where(p) { return [p.section ? title(p.section) : "", doc.pages > 1 ? `page ${p.page}` : ""].filter(Boolean).join(", ") || doc.name; }
+function quote(ctx, range, span, p, asBlock) {
+  const s = range.start, e = range.end;
+  if (asBlock) return `<blockquote class="quote block">${lines(ctx.slice(s, e)).map(esc).join("<br>")}<cite>From ${esc(where(p))}</cite></blockquote>`;
+  let body;
+  if (span && span[0] >= s && span[1] <= e) {
+    const before = ctx.slice(s, span[0]), after = ctx.slice(span[1], e);
+    body = esc(tidy(before)) + (/\s$/.test(before) ? " " : "") + "<mark>" + esc(tidy(ctx.slice(span[0], span[1]))) + "</mark>" + (/^\s/.test(after) ? " " : "") + esc(tidy(after));
+  } else body = esc(tidy(ctx.slice(s, e)));
+  body = body.replace(/^[•●▪◦‣∙·*–-]\s*/, "");
+  return `<blockquote class="quote">“${body}”<cite>From ${esc(where(p))}</cite></blockquote>`;
+}
+function markIn(sentence, answer) {
+  const i = sentence.indexOf(answer);
+  if (i < 0) return esc(sentence);
+  return esc(sentence.slice(0, i)) + "<mark>" + esc(answer) + "</mark>" + esc(sentence.slice(i + answer.length));
+}
+const LEVELS = { high: ["high", "High confidence"], medium: ["mid", "Medium confidence"], low: ["low", "Low confidence"] };
+const bodyRange = p => ({ start: p.section ? p.section.length + 1 : 0, end: p.text.length });
+
+function trace(res) {
+  const best = res.best;
+  const cmax = Math.max(...res.ranked.map(r => r.cos), 1e-6), kmax = Math.max(...res.ranked.map(r => r.kw), 1e-6);
+  const hits = res.cands.map(c => {
+    const p = doc.passages[c.i];
+    const preview = tidy(p.text.slice(bodyRange(p).start)).slice(0, 240);
+    return `<li class="${best && c === best ? "chosen" : ""}"><span class="txt"><small>${esc(where(p))}</small>${esc(preview)}</span>
+      <span class="bars"><span>Meaning<i style="--w:${Math.round(100 * Math.max(0, c.cos) / cmax)}%"></i></span><span>Keywords<i style="--w:${Math.round(100 * c.kw / kmax)}%"></i></span></span></li>`;
+  }).join("");
+  const why = c => c.anchorFit < 1 ? ` <small>(doesn't mention ${esc(res.anchorWords.join(" "))})</small>` : c.fit < 1 ? " <small>(not the kind of answer asked for)</small>" : "";
+  const reads = res.cands.map(c => `<li class="${best && c === best ? "chosen" : ""}"><span>${c.answer ? "“" + esc(tidy(c.answer)) + "”" + why(c) : "<em>no answer here</em>"}</span><span>${(100 * c.reader).toFixed(1)}%${best && c === best ? ", chosen" : ""}</span></li>`).join("");
+  return `<details class="trace"><summary>How this answer was found</summary><ol class="steps">
+    <li><b>Searched all ${doc.passages.length} passages</b> by meaning and by keywords, and kept the best ${res.cands.length}.<ul class="hits">${hits}</ul></li>
+    <li><b>Read each of them</b> with the question-answering model, which picks the exact words that answer the question and scores how sure it is.<ul class="reads">${reads}</ul></li>
+    <li><b>Kept the most confident answer</b>${best ? `, “${esc(tidy(best.answer))}”,` : ""} and wrote the reply around it, quoting the line it came from.</li>
+  </ol></details>`;
+}
+
+async function respond(question, a) {
+  const it = intent(question);
+  if (it.type === "greet") { a.innerHTML = `<p class="say">Hi! Ask me anything about <strong>${esc(doc.name)}</strong>, and I'll answer with the line it comes from.</p>`; return { kind: "greet" }; }
+  if (it.type === "thanks") { a.innerHTML = `<p class="say">Happy to help. Ask another question whenever you like.</p>`; return { kind: "thanks" }; }
+  if (it.type === "overview") {
+    const first = doc.passages[0];
+    // a heading on the very first line is the document's title (a name on a resume, a report title)
+    const titled = first.section && doc.passages[0].text.startsWith(first.section) && doc.sections[0] === first.section && doc.sections.length > 1;
+    const secs = (titled ? doc.sections.slice(1) : doc.sections).map(title);
+    a.innerHTML = `<p class="say">${doc.pages > 1 ? `It's a ${doc.pages}-page document` : "It's a one-page document"}${titled ? ` titled “${esc(title(first.section))}”` : ""}${secs.length ? ` with ${secs.length} section${secs.length > 1 ? "s" : ""}: ${esc(secs.join(", "))}` : ""}. Ask about any of them and I'll quote the relevant lines.</p>` +
+      quote(first.text, { start: 0, end: Math.min(first.text.length, 280) }, null, first);
+    return { kind: "overview" };
+  }
+  if (it.type === "about") {
+    const secs = it.who ? [] : sectionsFor(doc, it.topic);
+    const want = AP.toks(it.topic);
+    const naming = want.length ? doc.passages.filter((p, i) => want.every(t => doc.bm25.docs[i].includes(t))) : [];
+    let ps;
+    if (secs.length) ps = doc.passages.filter(p => secs.includes(p.section)).slice(0, 4);
+    else if (naming.length) ps = naming.slice(0, 2);
+    else { pending(a, "Searching the document…"); const [qv] = await embed([it.topic]); ps = rank(doc, qv, it.topic).slice(0, 2).map(r => doc.passages[r.i]); }
+    const lead = secs.length ? `Here's what the document says under ${esc(secs.map(title).join(" and "))}:`
+      : it.who && naming.length ? `Here's what the document lists for ${esc(it.topic)}:`
+      : `Here's what the document says about ${esc(it.topic)}:`;
+    a.innerHTML = `<p class="say">${lead}</p>` + ps.map(p => quote(p.text, bodyRange(p), null, p, true)).join("");
+    return { kind: "about", sections: secs };
+  }
+  if (it.type === "yesno") {
+    const r = yesNo(doc, question);
+    if (r && !r.found) { a.innerHTML = `<p class="say">I couldn't find ${esc(r.missing.join(" or "))} anywhere in this document, so it doesn't say that.</p>`; return { kind: "no", missing: r.missing }; }
+    if (r && r.found && r.line) {
+      const p = doc.passages[r.i];
+      a.innerHTML = `<p class="say">Yes, the document mentions it.</p>` + quote(p.text, evidence(p.text, [r.start, r.end]), r.span, p);
+      return { kind: "yes", line: r.line };
+    }
+  }
+  // a regular question: hybrid search, then the reader
+  pending(a, `Searching ${doc.passages.length} passages…`); await yieldFrame();
+  let step = 0;
+  const n = Math.min(TOP_K, doc.passages.length);
+  const res = await answerQuestion(doc, question, { embed, topK: TOP_K, qa: async (q, c) => { step++; pending(a, `Reading passage ${step} of ${n}…`); await yieldFrame(); return qa(q, c); } });
+  const best = res.best;
+  res.anchorWords = question.replace(/[?!.]+$/, "").split(/\s+/).slice(1).filter(w => /^[A-Z0-9]/.test(w) && w !== "I");
+  if (!best || res.confidence === "none") {
+    const p = doc.passages[res.cands[0].i];
+    a.innerHTML = `<p class="say muted">I couldn't find a clear answer to that in this document. This is the closest passage I found:</p>` + quote(p.text, bodyRange(p), null, p, true) + trace(res);
+    return { kind: "none", res };
+  }
+  const p = doc.passages[best.i];
+  const ans = tidy(best.answer).replace(/[\s.,;:]+$/, "");
+  let sentence = phrase(question, ans) || (ans.length < 80 ? ans.charAt(0).toUpperCase() + ans.slice(1) + "." : null);
+  const [cls, label] = LEVELS[res.confidence];
+  const soften = s => /^(He|She|They|It|The|His|Her|Their|Its|This)\b/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+  if (sentence && cls === "low") sentence = "I'm not fully sure, but I think " + soften(sentence);
+  const ev = best.span ? evidence(p.text, best.span) : bodyRange(p);
+  a.innerHTML = (sentence ? `<p class="say${cls === "low" ? " muted" : ""}">${markIn(sentence, ans)}</p>` : `<p class="say">Here's the part of the document that answers it:</p>`) +
+    quote(p.text, ev, best.span, p) +
+    `<div class="meta"><span class="chip ${cls}">${label}</span><span>${best.i === res.ranked[0].i ? "Found in the top search result" : "Found in search result " + (res.ranked.findIndex(r => r.i === best.i) + 1)}</span></div>` + trace(res);
+  return { kind: "answer", sentence, answer: ans, score: best.reader, confidence: res.confidence, res };
+}
+
+async function send(question) {
+  question = (question || "").trim();
+  if (!question || !doc || busy) return null;
+  setBusy(true); $("q").value = "";
+  const a = addTurn(question); pending(a, "Thinking…"); scrollDown(a);
+  let out = null;
+  try { out = await respond(question, a); }
+  catch (e) { console.error(e); a.innerHTML = `<p class="say muted">Something went wrong while answering. Please ask again.</p>`; out = { kind: "error", error: String(e) }; }
+  setBusy(false); scrollDown(a); $("q").focus();
+  return out;
+}
+
+$("askform").addEventListener("submit", e => { e.preventDefault(); send($("q").value); });
+$("file").addEventListener("change", e => { openFile(e.target.files[0]); e.target.value = ""; });
 const drop = $("drop");
 ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", e => openFile(e.dataTransfer.files[0]));
 $("sample").onclick = async () => {
-  const buf = new Uint8Array(await (await fetch("sample.pdf")).arrayBuffer());
-  buildIndex(buf, "design-notes.pdf (sample)", true);
+  try { openBuffer(new Uint8Array(await (await fetch("sample.pdf")).arrayBuffer()), "design-notes.pdf (sample)", "sample"); }
+  catch { msg("Couldn't load the sample. Check your connection and try again.", "err"); }
 };
-SAMPLE_QS.forEach(q => { const b = document.createElement("button"); b.textContent = q; b.onclick = () => { $("q").value = q; ask(); }; $("examples").appendChild(b); });
-$("ask").onclick = ask;
-$("q").addEventListener("keydown", e => { if (e.key === "Enter") ask(); });
+
+// For automated checks: load plain text and ask questions without touching the file picker.
+window.askPDF = {
+  loadText: (text, name = "test.pdf", pages = 1, kind = "upload") => loadModels().then(() => loadText(text, name, pages, kind)),
+  loadSample: () => $("sample").onclick(),
+  send,
+};
+
+loadModels().catch(() => {});
 </script>
 </body>
 </html>
