@@ -250,16 +250,16 @@
       body:'A Kafka-style log: <b>segmented</b> append-only partitions with an offset index,\n'+
            '<b>idempotent producer</b>, consumer groups with rebalancing, and replication with an\n'+
            '<b>ISR</b> + high-watermark. <span class="val">~165k rec/s</span> · <span class="val">11 tests</span>.'},
-    'low-light':{title:'Low-Light Image Enhancement', repo:'low-light-image-enhancement',
+    'low-light':{title:'Low-Light Image Enhancement', repo:'low-light-image-enhancement', live:['lowlight/','dranxer.github.io/lowlight','enhance a dark photo in your browser'],
       tech:'Python · TensorFlow · CNNs · Self-Attention',
       body:'Extended the <b>MIRNet</b> deep CNN with <b>self-attention</b> for long-range spatial\n'+
            'dependency modeling in degraded images; optimized the TF training pipeline to\n'+
            'beat baselines. <span class="val">PSNR ~62</span> · <span class="ok">1st place</span>, IIT Roorkee Hackathon 2024 (50+ teams).'},
-    'pdf-qa':{title:'PDF Question-Answering System', repo:'pdf-qa-rag',
+    'pdf-qa':{title:'PDF Question-Answering System', repo:'pdf-qa-rag', live:['rag/','dranxer.github.io/rag','chat with any PDF in your browser'],
       tech:'Python · BERT · LangChain · FAISS · FastAPI · RAG',
       body:'Fine-tuned <b>BERT</b> on SQuAD for extractive QA, wrapped in a <b>RAG</b> pipeline\n'+
            '(LangChain + FAISS) over FastAPI. <span class="val">+18%</span> accuracy · <span class="val">−40%</span> latency · <span class="val">−25%</span> hallucination.'},
-    'dashboard':{title:'Reading & Watch-List Dashboard', repo:'Reading-and-Watch-List-Dashboard-Web-App',
+    'dashboard':{title:'Reading & Watch-List Dashboard', repo:'Reading-and-Watch-List-Dashboard-Web-App', live:['https://readwatch-dashboard.vercel.app','readwatch-dashboard.vercel.app','opens straight into a guest library'],
       tech:'Next.js 15 · TypeScript · Chrome Extension (MV3) · WebLLM · Clerk',
       body:'A <b>Chrome extension</b> detects the articles and YouTube videos you read and saves them to a\n'+
            '<b>Next.js</b> dashboard with tags, reading lists and public discovery; <b>WebLLM</b> runs\n'+
@@ -308,7 +308,8 @@
       Object.keys(PROJECTS).map(function(k){return '<span class="p">'+k+'</span>';}).join('<span class="dim">, </span>');
     return '<span class="h">'+p.title+'</span>\n<span class="dim">'+p.tech+'</span>\n\n'+p.body+
       '\n\n<span class="dim">repo:</span> '+repoLink(p.repo)+
-      (p.feat?'\n<span class="dim">live:</span> <a class="p focusable" href="demo/#'+id+'" target="_blank" rel="noopener">dranxer.github.io/demo/#'+id+'</a> <span class="dim">— run it in your browser</span>':'');
+      (p.live?'\n<span class="dim">live:</span> <a class="p focusable" href="'+p.live[0]+'" target="_blank" rel="noopener">'+p.live[1]+'</a> <span class="dim">— '+p.live[2]+'</span>':
+       p.feat?'\n<span class="dim">live:</span> <a class="p focusable" href="demo/#'+id+'" target="_blank" rel="noopener">dranxer.github.io/demo/#'+id+'</a> <span class="dim">— run it in your browser</span>':'');
   });
 
   def('demo','run my projects live in your browser', function(){
