@@ -211,7 +211,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const tidy = s => s.replace(/\s*\n\s*/g, " ").trim();
 const title = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : "";
-const yieldFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+const yieldFrame = () => new Promise(r => setTimeout(r, 16));   // lets the status line repaint; setTimeout keeps working in background tabs
 
 let doc = null, busy = false;
 
