@@ -99,17 +99,25 @@ function rank(doc, qv, question) {
 }
 
 // Map the reader's normalised answer ("gmail. com") back onto the original characters.
-function locate(ctx, ans) {
+// If the words occur more than once, prefer whole-word matches near the question's words.
+function locate(ctx, ans, question = "") {
   const keep = /[\p{L}\p{N}]/u;
   const target = Array.from(ans.toLowerCase()).filter(c => keep.test(c)).join("");
   if (!target) return null;
   let flat = ""; const pos = [];
   for (let i = 0; i < ctx.length; i++) { const c = ctx.charAt(i); if (keep.test(c)) { flat += c.toLowerCase(); pos.push(i); } }
-  const at = flat.indexOf(target);
-  if (at < 0) return null;
-  let end = pos[at + target.length - 1] + 1;
-  if (/^[%+]/.test(ctx.slice(end))) end++;                        // keep "25%" and "120+"
-  return [pos[at], end];
+  const qt = new Set(toks(question));
+  let best = null;
+  for (let at = flat.indexOf(target); at >= 0; at = flat.indexOf(target, at + 1)) {
+    let start = pos[at], end = pos[at + target.length - 1] + 1;
+    if (/^[%+]/.test(ctx.slice(end))) end++;                      // keep "25%" and "120+"
+    if (ctx.charAt(start - 1) === "+" && /\d/.test(ctx.charAt(start))) start--;
+    const whole = !keep.test(ctx.charAt(start - 1) || " ") && !keep.test(ctx.charAt(end) || " ");
+    const near = toks(ctx.slice(Math.max(0, start - 90), end + 90)).filter(t => qt.has(t)).length;
+    const score = (whole ? 100 : 0) + near;
+    if (!best || score > best.score) best = { score, span: [start, end] };
+  }
+  return best ? best.span : null;
 }
 
 // The sentence (or line) around a span, for quoting back as evidence.
@@ -138,66 +146,106 @@ const PAST = { do: "did", build: "built", win: "won", lead: "led", teach: "taugh
 const past = v => PAST[v] || (/e$/.test(v) ? v + "d" : /[^aeiou]y$/.test(v) ? v.slice(0, -1) + "ied" : v + "ed");
 const third = v => ({ have: "has", do: "does", go: "goes", be: "is" })[v] || (/(s|sh|ch|x|z|o)$/.test(v) ? v + "es" : /[^aeiou]y$/.test(v) ? v.slice(0, -1) + "ies" : v + "s");
 const PREP = /\b(at|in|on|for|from|to|of|with|by|about|into|under|as)$/i;
-const ADV = /^(currently|still|now|usually|mainly|mostly|primarily|also|first|recently|previously|originally)$/i;
-const SUBJ = "(he|she|they|it|you|we|I|the [\\w\\s'-]+?|this [\\w\\s'-]+?|[A-Z][\\w'-]+(?: [A-Z][\\w'-]+)?)";
-const NOUN = "((?:(?!(?:did|does|do|is|are|was|were)\\b)[\\w'-]+ ?){1,4}?)";
+const ADV = /^(currently|still|now|usually|mainly|mostly|primarily|also|first|recently|previously|originally|actually|ever)$/i;
+const PRON = /^(he|she|they|it|you|we|I)$/;
+const VERBS = new Set(("do work build make reach use join get win graduate study deploy mentor handle cut integrate know serve return retrieve support lead teach develop " +
+  "design create achieve receive earn publish write start finish complete live grow reduce improve increase run train score attend intern have say mean need require cost " +
+  "take give go come contain include produce process store split embed read answer extract solve show provide offer hold own manage spend ship launch found buy sell pay see " +
+  "find call help play learn major specialize focus belong happen begin end last rank compute output send accept reject load choose pick prefer report mention list describe " +
+  "cover rely depend lose beat finish organize organise automate optimize optimise engineer architect contribute collaborate maintain test fix migrate scale lower raise save cover").split(" "));
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-const subjCase = s => /^(he|she|they|it|you|we|i)$/i.test(s) ? (s.toLowerCase() === "i" ? "I" : s.toLowerCase()) : s.replace(/^(The|This) /, m => m.toLowerCase());
+const subjCase = s => PRON.test(s) || /^(he|she|they|it|you|we|i)$/i.test(s) ? (s.toLowerCase() === "i" ? "I" : s.toLowerCase()) : s.replace(/^(The|This|A|An) /, m => m.toLowerCase());
 const plural = s => /^(they|you|we|i)$/i.test(s);
+const PARTICIPLE = /^(\w+(?:-\w+)*(?:ed|en)|used|built|made|known|called|based|written|run|set|done|held|found|taught|led|won|kept|sent|spent|paid|split|put|cut|read)$/i;
 
-// "currently work at" -> ["currently", "work", "at"]
+// "the low-light model reach" -> subject "the low-light model", rest "reach"
+function splitSubj(body) {
+  const w = body.split(/\s+/);
+  if (PRON.test(w[0]) || /^(he|she|they|it|you|we)$/i.test(w[0])) return { S: w[0], rest: w.slice(1).join(" ") };
+  let k = w[0].match(/^(the|this|a|an|their|his|her|its|our|my)$/i) ? 2 : 1;
+  for (let j = k; j < w.length; j++) {
+    let v = j; while (v < w.length - 1 && ADV.test(w[v])) v++;
+    if (/^[A-Z0-9]/.test(w[v])) continue;
+    if (VERBS.has(w[v].toLowerCase()) || v === w.length - 1) return { S: w.slice(0, j).join(" "), rest: w.slice(j).join(" ") };
+  }
+  return { S: w.slice(0, k).join(" "), rest: w.slice(k).join(" ") };
+}
+// "currently work at" -> adverb "currently", verb "work", tail "at"
 function splitVerb(rest) {
   const w = rest.split(/\s+/); const adv = [];
   while (w.length > 1 && ADV.test(w[0])) adv.push(w.shift());
-  return { adv: adv.join(" "), verb: w.shift().toLowerCase(), tail: w.join(" ") };
+  return { adv: adv.join(" "), verb: (w.shift() || "").toLowerCase(), tail: w.join(" ") };
 }
-function clause(S, aux, rest, A, wh) {
+function clause(body, aux, A, wh) {
+  const { S, rest } = splitSubj(body);
   const { adv, verb, tail } = splitVerb(rest);
+  if (!verb) return null;
   const V = aux === "did" ? past(verb) : plural(S) || aux === "do" ? verb : third(verb);
-  const subj = subjCase(S);
-  const head = [subj, adv, V].filter(Boolean).join(" ");
+  const head = [subjCase(S), adv, V].filter(Boolean).join(" ");
   if (wh === "where") return `${head}${tail ? " " + tail : ""}${PREP.test(tail) ? "" : " at"} ${A}`;
   if (wh === "when") return `${head}${tail ? " " + tail : ""} in ${A}`;
   if (!tail) return `${head} ${A}`;
   if (PREP.test(tail)) return `${head} ${tail} ${A}`;
   return `${head} ${A} ${tail}`;
 }
+// Multi-word ALL-CAPS answers (a name in a header) read better in title case.
+const niceAnswer = a => /^[A-Z][A-Z.'-]+(\s+[A-Z][A-Z.'-]+)+$/.test(a) ? a.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) : a;
+
 function phrase(question, answer) {
-  const A = answer.trim().replace(/[\s.,;:]+$/, "");
+  const A = niceAnswer(answer.trim().replace(/[\s.,;:]+$/, ""));
   let q = question.trim().replace(/\s*\?+$/, "").replace(/\s+/g, " ");
-  q = q.replace(/^\w+/, w => w.toLowerCase());
-  let m;
-  const out = s => cap(s.replace(/\s+/g, " ").trim()) + ".";
-  const doQ = q.match(new RegExp(`^what (did|does|do) ${SUBJ} do(?: (.+))?$`));
-  if (doQ) {                                                       // "What did he do at X?" -> "At X, he deployed ..."
-    if (doQ[1] !== "did" || !/^\w+(ed|built|won|led|made|ran|wrote|taught)\b/i.test(A)) return null;
-    const lead = doQ[3] ? cap(doQ[3]) + ", " + subjCase(doQ[2]) : cap(subjCase(doQ[2]));
+  q = q.replace(/^\w+/, w => w.toLowerCase()).replace(/^(can you tell me|tell me|do you know|please tell me) /, "");
+  let m, c;
+  const out = s => s ? cap(s.replace(/\s+/g, " ").trim()) + "." : null;
+  if ((m = q.match(/^what (did|does|do) (.+?) do(?: (at|in|for|with|during|on) (.+))?$/))) {   // "What did he do at X?"
+    if (m[1] !== "did" || !/^\w+(ed|built|won|led|made|ran|wrote|taught)\b/i.test(A)) return null;
+    const lead = m[4] ? cap(m[3] + " " + m[4]) + ", " + subjCase(m[2]) : cap(subjCase(m[2]));
     return out(`${lead} ${A.charAt(0).toLowerCase() + A.slice(1)}`);
   }
-  if ((m = q.match(new RegExp(`^(where|when) (did|does|do) ${SUBJ} (.+)$`)))) return out(clause(m[3], m[2], m[4], A, m[1]));
-  if ((m = q.match(new RegExp(`^where (is|are|was|were) ${SUBJ} (.+)$`)))) return out(`${subjCase(m[2])} ${m[1]} ${m[3]}${PREP.test(m[3]) ? "" : " in"} ${A}`);
-  if ((m = q.match(new RegExp(`^(?:by )?how much (did|does|do) ${SUBJ} (.+)$`)))) { const c = clause(m[2], m[1], m[3], "", "what").trim(); return out(`${c} by ${A}`); }
-  if ((m = q.match(new RegExp(`^how many ${NOUN} (did|does|do) ${SUBJ} (.+)$`)))) {
-    const n = m[1], amount = new RegExp(n.split(" ").pop().replace(/s$/, ""), "i").test(A) ? A : `${A} ${n}`;
-    return out(clause(m[3], m[2].toLowerCase(), m[4], amount, "what"));
+  if ((m = q.match(/^what (can't|cannot|can|could|should|must|will|won't|would) (.+?) do(.*)$/))) return out(`${subjCase(m[2])} ${m[1]} ${A}${m[3]}`);
+  if ((m = q.match(/^(where|when) (did|does|do) (.+)$/))) return out(clause(m[3], m[2], A, m[1]));
+  if ((m = q.match(/^when (is|are|was|were) (.+) (\S+)$/)) && PARTICIPLE.test(m[3])) return out(`${m[2]} ${m[1]} ${m[3]} in ${A}`);
+  if ((m = q.match(/^where (is|are|was|were) (.+)$/))) { const { S, rest } = splitSubj(m[2]); return out(`${subjCase(S)} ${m[1]} ${rest}${PREP.test(rest) ? "" : " in"} ${A}`); }
+  if ((m = q.match(/^(?:by )?how much (did|does|do) (.+)$/))) { c = clause(m[2], m[1], "", "what"); return c && out(`${c.trim()} by ${A}`); }
+  if ((m = q.match(/^how many ((?:(?!(?:did|does|do|is|are|was|were)\b)[\w'-]+ ?){1,4}?) (did|does|do) (.+)$/))) {
+    const n = m[1].trim(), amount = new RegExp(n.split(" ").pop().replace(/s$/, ""), "i").test(A) ? A : `${A} ${n}`;
+    return out(clause(m[3], m[2], amount, "what"));
   }
   if ((m = q.match(/^how many ([\w\s'-]+?) (are|were) there(.*)$/))) return out(`There ${m[2]} ${A} ${m[1]}${m[3]}`);
-  if ((m = q.match(new RegExp(`^(what|which)(?: ${NOUN})? (did|does|do) ${SUBJ} (.+)$`)))) return out(clause(m[4], m[3], m[5], A, "what"));
+  if ((m = q.match(/^how many ([\w\s'-]+?) (are|is|were|was) (\S+)(.*)$/)) && PARTICIPLE.test(m[3])) {
+    const amount = new RegExp(m[1].split(" ").pop().replace(/s$/, ""), "i").test(A) ? A : `${A} ${m[1]}`;
+    return out(`${amount} ${m[2]} ${m[3]}${m[4]}`);
+  }
+  if ((m = q.match(/^how (is|are|was|were) (.+?) (\S+)((?: .+)?)$/)) && PARTICIPLE.test(m[3])) {
+    const prep = /^(by|with|using|through|via|in|from|on|at)\b/i.test(A) ? "" : " with";
+    return out(`${m[2]} ${m[1]} ${m[3]}${m[4]}${prep} ${A}`);
+  }
+  if ((m = q.match(/^what happens (?:to|with) (.+)$/))) {
+    if (!/^\w+(ed|en)\b/i.test(A)) return null;
+    return out(`${m[1]} ${/s$/.test(m[1].split(" ").pop()) ? "are" : "is"} ${A}`);
+  }
+  if ((m = q.match(/^(what|which)(?: ((?:(?!(?:did|does|do|is|are|was|were)\b)[\w'-]+ ?){1,4}?))? (did|does|do) (.+)$/))) return out(clause(m[4], m[3], A, "what"));
   if ((m = q.match(/^(what|who|which) (is|are|was|were) (.+)$/))) {
     const np = m[3], be = m[2];
     const pro = np.match(/^(he|she|they|it|I|you|we) (.+)$/);
     if (pro) return out(`${subjCase(pro[1])} ${be} ${pro[2]} ${A}`);
-    const part = np.match(/^(.+?) (\w+(?:-\w+)*(?:ed|en)|used|built|made|known|called|based|written|run|set) (.*)$/i);
-    if (part && !/^(his|her|their|its|the|this|my|our)$/i.test(part[1].split(" ").pop())) return out(`${part[1]} ${be} ${part[2]} ${part[3]} ${A}`.replace(/\s+$/, ""));
+    const w = np.split(" ");
+    const j = w.findIndex((x, k) => k >= 1 && PARTICIPLE.test(x) && !/^(his|her|their|its|the|this|my|our|a|an)$/i.test(w[k - 1]));
+    if (j > 0) return out(`${w.slice(0, j).join(" ")} ${be} ${w.slice(j).join(" ")} ${A}`);
     if (PREP.test(np)) return out(`${np.replace(PREP, "").trim()} ${be} ${np.match(PREP)[0]} ${A}`);
     return out(`${np} ${be} ${A}`);
   }
-  if ((m = q.match(/^(which|what) ([\w\s'-]+?) (is|are|was|were) (.+)$/))) return out(`${A} ${m[3]} the ${m[2]} ${m[4]}`);
+  if ((m = q.match(/^(which|what) ([\w\s'-]+?) (is|are|was|were) (.+)$/))) {
+    const pro = m[4].match(/^(he|she|they|it|I|you|we) (.+)$/);
+    if (pro) return out(`${subjCase(pro[1])} ${m[3]} ${pro[2]} ${A}`);
+    const first = m[4].split(" ")[0];
+    if (PARTICIPLE.test(first)) return out(`the ${m[2]} ${m[4]} ${m[3]} ${A}`);
+    return out(`${A} ${m[3]} the ${m[2]} ${m[4]}`);
+  }
   if ((m = q.match(/^who (\w+) (.+)$/))) return out(`${A} ${m[1]} ${m[2]}`);
-  if ((m = q.match(/^(which|what) ([\w\s'-]+?) (\w+s) (.+)$/))) return out(`The ${m[2]} that ${m[3]} ${m[4]} is ${A}`);
+  if ((m = q.match(/^(which|what) ([\w\s'-]+?) (\w+s) (.+)$/))) return out(`the ${m[2]} that ${m[3]} ${m[4]} is ${A}`);
   return null;                                                     // caller shows the plain answer
 }
-
 
 // ---- what kind of message is this? ----
 function intent(q) {
@@ -259,23 +307,53 @@ function indexDoc(passages, vecs) {
 }
 
 // ---- the full question -> answer step ----
+// Does the answer have the right shape for the question? (an employer is not a university, a "when" needs a date)
+const ORG_Q = /\b(company|companies|employer|firm|organi[sz]ation|startup)\b|\bwork(s|ing|ed)? (at|for)\b|^where (does|did|do) .*\bwork\b/i;
+const EDU_Q = /\b(university|college|institute|school|stud(y|ied)|graduat\w*|degree|alma mater)\b/i;
+const EDU_A = /\b(university|college|institute|school|iit|nit|iiit|bits|academy)\b/i;
+const NUM_Q = /^(how (many|much|long|old)|by how much)\b|\b(rating|rank|score|cpi|gpa|percentage|count|salary|price|cost|age)\b/i;
+const DATE_Q = /^when\b|\b(what|which) (year|date|month)\b/i;
+const NUMWORD = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|hundred|thousand|million|billion|dozen)\b/i;
+const DATEISH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|\b\d{4}\b|\d{1,2}[/-]\d{1,2}|\b(today|yesterday|present)\b/i;
+function typeFit(q, a) {
+  let f = 1;
+  if (ORG_Q.test(q) && !EDU_Q.test(q) && EDU_A.test(a)) f *= 0.25;
+  if (EDU_Q.test(q) && EDU_A.test(a)) f *= 1.3;
+  if (NUM_Q.test(q) && !NUMWORD.test(a)) f *= 0.3;
+  if (DATE_Q.test(q) && !DATEISH.test(a)) f *= 0.3;
+  return f;
+}
+// Names the question spells out ("Codeforces", "Standard Chartered") must appear in the passage that answers it.
+function anchors(doc, question) {
+  const words = question.replace(/[?!.]+$/, "").split(/\s+/).slice(1);
+  const t = words.filter(w => /^[A-Z0-9]/.test(w) && w !== "I").flatMap(w => toks(w)).filter(x => doc.vocab.has(x));
+  return [...new Set(t)];
+}
+
 async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
   const [qv] = await embed([question]);
   const ranked = rank(doc, qv, question);
-  const top = ranked.slice(0, topK);
+  const anc = anchors(doc, question);
+  const hasAll = i => anc.every(t => doc.bm25.docs[i].includes(t));
+  const anchored = anc.length ? ranked.filter(r => hasAll(r.i)) : [];
+  // read the best-ranked passages, making sure the ones that name the question's anchors are among them
+  let top = ranked.slice(0, topK);
+  for (const r of anchored.slice(0, 2)) if (!top.includes(r)) top = [...top.slice(0, topK - 1), r];
+  top = [...new Set(top)].sort((a, b) => b.score - a.score);
+  const rmax = ranked[0] ? ranked[0].score : 1;
   const cands = [];
   for (const r of top) {
     const ctx = doc.passages[r.i].text;
     const out = await qa(question, ctx);
-    const span = out && out.answer ? locate(ctx, out.answer) : null;
-    cands.push({ ...r, ctx, raw: out ? out.answer : "", reader: out ? out.score : 0, span,
-      answer: span ? ctx.slice(span[0], span[1]) : (out ? out.answer.trim() : "") });
+    const span = out && out.answer ? locate(ctx, out.answer, question) : null;
+    const answer = span ? ctx.slice(span[0], span[1]) : (out ? out.answer.trim() : "");
+    const fit = answer ? typeFit(question, answer) : 0;
+    const anchorFit = anchored.length ? (hasAll(r.i) ? 1 : 0.2) : 1;
+    cands.push({ ...r, ctx, raw: out ? out.answer : "", reader: out ? out.score : 0, span, answer, fit, anchorFit,
+      final: (out ? out.score : 0) * fit * anchorFit * (0.75 + 0.25 * r.score / rmax) });
   }
-  // The reader's confidence decides; retrieval rank breaks near-ties.
-  const rmax = top[0] ? top[0].score : 1;
-  cands.forEach(c => { c.final = c.reader * (0.75 + 0.25 * c.score / rmax); });
   const best = cands.filter(c => c.answer).sort((a, b) => b.final - a.final)[0] || null;
-  return { best, cands, ranked };
+  return { best, cands, ranked, anchors: anc };
 }
 
-if (typeof window !== "undefined") Object.assign(window, { AP: { structure, buildBM25, rank, locate, evidence, phrase, answerQuestion, isHeading, intent, sectionsFor, yesNo, indexDoc, toks } });
+if (typeof window !== "undefined") Object.assign(window, { AP: { structure, buildBM25, rank, locate, evidence, phrase, answerQuestion, isHeading, intent, sectionsFor, yesNo, indexDoc, toks, typeFit, anchors } });

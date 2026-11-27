@@ -112,6 +112,7 @@
   .reads{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
   .reads li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:6px 10px;border-radius:6px;background:var(--soft);color:var(--ink)}
   .reads li span:last-child{color:var(--muted);font-variant-numeric:tabular-nums}
+  .reads small{color:var(--muted);font-size:12.5px}
   @media (max-width:560px){.hits li{grid-template-columns:1fr}}
 
   .pending{margin:0;font-size:14.5px;color:var(--muted);display:flex;align-items:center;gap:10px}
@@ -265,13 +266,18 @@ async function extractText(buf) {
   const pages = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const tc = await (await pdf.getPage(i)).getTextContent();
-    let out = "", lastY = null;
+    let out = "", lastY = null, lastEnd = null;
     for (const it of tc.items) {
-      const y = it.transform ? it.transform[5] : null;
-      if (lastY !== null && y !== null && Math.abs(y - lastY) > 2 && !out.endsWith("\n")) out += "\n";
+      const [, , , , x, y] = it.transform || [];
+      const newLine = lastY != null && y != null && Math.abs(y - lastY) > 2;
+      if (newLine && !out.endsWith("\n")) out += "\n";
+      // a wide gap on the same line is a column break (e.g. "Company      City, Country"): keep the two apart
+      else if (!newLine && lastEnd != null && it.str.trim() && x - lastEnd > Math.max(24, 2.5 * (it.height || 10)) && !out.endsWith("\n")) out += " | ";
       out += it.str;
       if (it.hasEOL) out += "\n";
-      if (y !== null) lastY = y;
+      if (y != null) lastY = y;
+      if (x != null && it.str.trim()) lastEnd = x + (it.width || 0);
+      if (it.hasEOL) lastEnd = null;
     }
     pages.push(out);
   }
@@ -364,7 +370,7 @@ function markIn(sentence, answer) {
   if (i < 0) return esc(sentence);
   return esc(sentence.slice(0, i)) + "<mark>" + esc(answer) + "</mark>" + esc(sentence.slice(i + answer.length));
 }
-function level(score) { return score >= 0.3 ? ["high", "High confidence"] : score >= 0.08 ? ["mid", "Medium confidence"] : ["low", "Low confidence"]; }
+function level(score) { return score >= 0.15 ? ["high", "High confidence"] : score >= 0.03 ? ["mid", "Medium confidence"] : ["low", "Low confidence"]; }
 const bodyRange = p => ({ start: p.section ? p.section.length + 1 : 0, end: p.text.length });
 
 function trace(res) {
@@ -376,7 +382,8 @@ function trace(res) {
     return `<li class="${best && c === best ? "chosen" : ""}"><span class="txt"><small>${esc(where(p))}</small>${esc(preview)}</span>
       <span class="bars"><span>Meaning<i style="--w:${Math.round(100 * Math.max(0, c.cos) / cmax)}%"></i></span><span>Keywords<i style="--w:${Math.round(100 * c.kw / kmax)}%"></i></span></span></li>`;
   }).join("");
-  const reads = res.cands.map(c => `<li class="${best && c === best ? "chosen" : ""}"><span>${c.answer ? "“" + esc(tidy(c.answer)) + "”" : "<em>no answer here</em>"}</span><span>${(100 * c.reader).toFixed(1)}%${best && c === best ? ", chosen" : ""}</span></li>`).join("");
+  const why = c => c.anchorFit < 1 ? ` <small>(doesn't mention ${esc(res.anchorWords.join(" "))})</small>` : c.fit < 1 ? " <small>(not the kind of answer asked for)</small>" : "";
+  const reads = res.cands.map(c => `<li class="${best && c === best ? "chosen" : ""}"><span>${c.answer ? "“" + esc(tidy(c.answer)) + "”" + why(c) : "<em>no answer here</em>"}</span><span>${(100 * c.reader).toFixed(1)}%${best && c === best ? ", chosen" : ""}</span></li>`).join("");
   return `<details class="trace"><summary>How this answer was found</summary><ol class="steps">
     <li><b>Searched all ${doc.passages.length} passages</b> by meaning and by keywords, and kept the best ${res.cands.length}.<ul class="hits">${hits}</ul></li>
     <li><b>Read each of them</b> with the question-answering model, which picks the exact words that answer the question and scores how sure it is.<ul class="reads">${reads}</ul></li>
@@ -419,7 +426,8 @@ async function respond(question, a) {
   const n = Math.min(TOP_K, doc.passages.length);
   const res = await answerQuestion(doc, question, { embed, topK: TOP_K, qa: async (q, c) => { step++; pending(a, `Reading passage ${step} of ${n}…`); await yieldFrame(); return qa(q, c); } });
   const best = res.best;
-  if (!best || best.reader < 0.01) {
+  res.anchorWords = question.replace(/[?!.]+$/, "").split(/\s+/).slice(1).filter(w => /^[A-Z0-9]/.test(w) && w !== "I");
+  if (!best || best.reader < 0.005) {
     const p = doc.passages[res.cands[0].i];
     a.innerHTML = `<p class="say muted">I couldn't find a clear answer to that in this document. This is the closest passage I found:</p>` + quote(p.text, bodyRange(p), null, p) + trace(res);
     return { kind: "none", res };
@@ -429,8 +437,7 @@ async function respond(question, a) {
   let sentence = phrase(question, ans) || (ans.length < 80 ? ans.charAt(0).toUpperCase() + ans.slice(1) + "." : null);
   const [cls, label] = level(best.reader);
   const soften = s => /^(He|She|They|It|The|His|Her|Their|Its|This)\b/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
-  if (sentence && cls === "low") sentence = "I'm not certain, but my best reading is that " + soften(sentence);
-  else if (sentence && cls === "mid") sentence = "I believe " + soften(sentence);
+  if (sentence && cls === "low") sentence = "I'm not fully sure, but I think " + soften(sentence);
   const ev = best.span ? evidence(p.text, best.span) : bodyRange(p);
   a.innerHTML = (sentence ? `<p class="say${cls === "low" ? " muted" : ""}">${markIn(sentence, ans)}</p>` : `<p class="say">Here's the part of the document that answers it:</p>`) +
     quote(p.text, ev, best.span, p) +
