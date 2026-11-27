@@ -122,7 +122,17 @@ function locate(ctx, ans, question = "") {
 
 // The sentence (or line) around a span, for quoting back as evidence.
 function evidence(ctx, span) {
-  const startLine = ctx.lastIndexOf("\n", span[0] - 1) + 1;
+  let startLine = ctx.lastIndexOf("\n", span[0] - 1) + 1;
+  // a wrapped line that starts mid-sentence: back up to where the sentence begins
+  const inLine = ctx.slice(startLine, span[0]).lastIndexOf(". ");
+  if (inLine >= 0) startLine += inLine + 2;
+  else for (let guard = 0; guard < 3 && startLine > 0 && /^[a-z(]/.test(ctx.slice(startLine)); guard++) {
+    const prev = ctx.lastIndexOf("\n", startLine - 2) + 1, prevText = ctx.slice(prev, startLine - 1);
+    const dot = prevText.lastIndexOf(". ");
+    if (dot >= 0) { startLine = prev + dot + 2; break; }
+    if (isHeading(prevText)) break;
+    startLine = prev;
+  }
   let endLine = ctx.indexOf("\n", span[1]); if (endLine < 0) endLine = ctx.length;
   // extend wrapped lines until a sentence end
   while (endLine < ctx.length && !/[.!?]$/.test(ctx.slice(startLine, endLine).trim())) {
@@ -256,7 +266,7 @@ function intent(q) {
   if (/(what('s| is) (this|the) (document|doc|pdf|file|resume|cv|paper) about|^summari[sz]e|^(give me )?(a )?summary|^overview|what does (this|the) (document|doc|pdf|file) (cover|contain))/.test(s)) return { type: "overview" };
   const t = s.match(/^(?:can you |please )?(?:tell me (?:more )?about|describe|explain|what about|talk about|give me (?:details|more) (?:on|about)|details (?:on|about)|list|show me)\s+(.+)$/);
   if (t) return { type: "about", topic: t[1] };
-  const d = q.trim().replace(/[?!.\s]+$/, "").match(/^what (?:did|does|do) (\w+) (?:do|work on|build|handle) (?:at|in|for|with|during|on) (.+)$/i);
+  const d = q.trim().replace(/[?!.\s]+$/, "").match(/^what (?:did|does|do) (\w+) (?:do|work on) (?:at|in|for|with|during|on) (.+)$/i);
   if (d) return { type: "about", topic: d[2], who: d[1] };
   if (/^(is|are|was|were|does|do|did|can|could|has|have|had|will|would|should)\b/.test(s)) return { type: "yesno" };
   return { type: "qa" };
@@ -326,8 +336,9 @@ function lineLabel(ctx, span) {
   const segs = line.split(" | "); let off = 0, k = 0;
   for (; k < segs.length; k++) { if (rel < off + segs[k].length + 3) break; off += segs[k].length + 3; }
   const seg = segs[Math.min(k, segs.length - 1)] || "";
-  const m = seg.match(/^([^:]{1,40}):\s/);
-  return m ? m[1] : k > 0 ? segs[0] : "";
+  const m = seg.replace(/^[•●▪◦‣∙·*–-]\s*/, "").match(/^([^:]{1,40}):\s/);
+  if (m) return rel > off + seg.indexOf(":") ? m[1] : "";
+  return k > 0 ? segs[0] : "";
 }
 const WHERE_Q = /^where\b/i;
 const ROLE_A = /\b(engineer|developer|intern|manager|analyst|designer|scientist|consultant|associate|director|lead|architect|officer|assistant)\b/i;
@@ -338,7 +349,7 @@ function typeFit(q, a, ctx, span, anchorToks = []) {
     const label = lineLabel(ctx, span);
     const skip = new Set(anchorToks);
     const qt = new Set(toks(q).filter(t => !GENERIC.has(t) && !skip.has(t)));
-    if (label && label.length <= 40 && !/\n/.test(a) && toks(label).some(t => qt.has(t))) f *= 8;
+    if (label && label.length <= 40 && !/\n/.test(a) && toks(label).some(t => qt.has(t))) f *= 20;
     if (CURRENT_Q.test(q)) f *= CURRENT_P.test(ctx) ? 2.5 : PAST_RANGE.test(ctx) ? 0.4 : 1;
   }
   if (WHERE_Q.test(q) && ROLE_A.test(a)) f *= 0.2;
@@ -356,7 +367,16 @@ function anchors(doc, question) {
   return [...new Set(t)];
 }
 
+// The reader handles "which company ... currently work at" far better than "where does ... work".
+function readerQuestion(q) {
+  const m = q.trim().replace(/\?+$/, "").match(/^where (does|do|is|are|did) (.+?) (currently |now )?(work|working|employed|intern|interned)\b(.*)$/i);
+  if (!m) return q;
+  const past = /^did$/i.test(m[1]) || /intern/i.test(m[4]);
+  return past ? `Which company did ${m[2]} ${/intern/i.test(m[4]) ? "intern" : "work"} at${m[5]}?` : `Which company ${/^(do|are)$/i.test(m[1]) ? "do" : "does"} ${m[2]} currently work at${m[5]}?`;
+}
+
 async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
+  const rq = readerQuestion(question);
   const [qv] = await embed([question]);
   const ranked = rank(doc, qv, question);
   const anc = anchors(doc, question);
@@ -370,18 +390,18 @@ async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
   const cands = [];
   for (const r of top) {
     const ctx = doc.passages[r.i].text;
-    let outs = await qa(question, ctx);                            // the reader's top few spans for this passage
+    let outs = await qa(rq, ctx);                                  // the reader's top few spans for this passage
     outs = (Array.isArray(outs) ? outs : [outs]).filter(o => o && o.answer);
     const anchorFit = anchored.length ? (hasAll(r.i) ? 1 : 0.2) : 1;
     let pick = null;
     for (const o of outs) {
-      const span = locate(ctx, o.answer, question);
+      const span = locate(ctx, o.answer, rq);
       if (span) {                                                  // close an unbalanced "(max 1525" -> "(max 1525)"
         const a = ctx.slice(span[0], span[1]), close = ctx.slice(span[1], span[1] + 24).search(/[)\n]/);
         if ((a.match(/\(/g) || []).length > (a.match(/\)/g) || []).length && close >= 0 && ctx.charAt(span[1] + close) === ")") span[1] += close + 1;
       }
       const answer = span ? ctx.slice(span[0], span[1]) : o.answer.trim();
-      const fit = typeFit(question, answer, ctx, span, anc);
+      const fit = typeFit(rq, answer, ctx, span, anc);
       const final = o.score * fit * anchorFit * (0.75 + 0.25 * r.score / rmax);
       if (!pick || final > pick.final) pick = { raw: o.answer, reader: o.score, span, answer, fit, final };
     }
@@ -392,11 +412,11 @@ async function answerQuestion(doc, question, { embed, qa, topK = 4 }) {
   let confidence = "none";
   if (best) {
     const supported = best.i === ranked[0].i && (anchored.length ? best.anchorFit === 1 : true);
-    const strong = (supported && (anchored.length > 0 || best.fit > 1)) || best.fit >= 8;
+    const strong = (supported && (anchored.length > 0 || best.fit > 1)) || best.fit >= 20;
     const r = best.reader;
     confidence = r >= 0.15 || (r >= 0.03 && strong) ? "high" : r >= 0.03 || strong || (supported && r >= 0.01) ? "medium" : r >= (anchored.length && best.anchorFit === 1 ? 0.0005 : 0.005) ? "low" : "none";
   }
   return { best, cands, ranked, anchors: anc, confidence };
 }
 
-if (typeof window !== "undefined") Object.assign(window, { AP: { structure, buildBM25, rank, locate, evidence, phrase, answerQuestion, isHeading, intent, sectionsFor, yesNo, indexDoc, toks, typeFit, anchors } });
+if (typeof window !== "undefined") Object.assign(window, { AP: { structure, buildBM25, rank, locate, evidence, phrase, answerQuestion, isHeading, intent, sectionsFor, yesNo, indexDoc, toks, typeFit, anchors, readerQuestion } });

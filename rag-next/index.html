@@ -399,9 +399,11 @@ async function respond(question, a) {
   if (it.type === "greet") { a.innerHTML = `<p class="say">Hi! Ask me anything about <strong>${esc(doc.name)}</strong>, and I'll answer with the line it comes from.</p>`; return { kind: "greet" }; }
   if (it.type === "thanks") { a.innerHTML = `<p class="say">Happy to help. Ask another question whenever you like.</p>`; return { kind: "thanks" }; }
   if (it.type === "overview") {
-    const secs = doc.sections.map(title);
     const first = doc.passages[0];
-    a.innerHTML = `<p class="say">${doc.pages > 1 ? `It's a ${doc.pages}-page document` : "It's a one-page document"}${secs.length ? ` with ${secs.length} section${secs.length > 1 ? "s" : ""}: ${esc(secs.join(", "))}` : ""}. Ask about any of them and I'll quote the relevant lines.</p>` +
+    // a heading on the very first line is the document's title (a name on a resume, a report title)
+    const titled = first.section && doc.passages[0].text.startsWith(first.section) && doc.sections[0] === first.section && doc.sections.length > 1;
+    const secs = (titled ? doc.sections.slice(1) : doc.sections).map(title);
+    a.innerHTML = `<p class="say">${doc.pages > 1 ? `It's a ${doc.pages}-page document` : "It's a one-page document"}${titled ? ` titled “${esc(title(first.section))}”` : ""}${secs.length ? ` with ${secs.length} section${secs.length > 1 ? "s" : ""}: ${esc(secs.join(", "))}` : ""}. Ask about any of them and I'll quote the relevant lines.</p>` +
       quote(first.text, { start: 0, end: Math.min(first.text.length, 280) }, null, first);
     return { kind: "overview" };
   }
@@ -414,7 +416,7 @@ async function respond(question, a) {
     else if (naming.length) ps = naming.slice(0, 2);
     else { pending(a, "Searching the document…"); const [qv] = await embed([it.topic]); ps = rank(doc, qv, it.topic).slice(0, 2).map(r => doc.passages[r.i]); }
     const lead = secs.length ? `Here's what the document says under ${esc(secs.map(title).join(" and "))}:`
-      : it.who && naming.length ? `Here's what the document lists for ${esc(question.replace(/[?!.\s]+$/, "").match(/(?:at|in|for|with|during|on) (.+)$/i)[1])}:`
+      : it.who && naming.length ? `Here's what the document lists for ${esc(it.topic)}:`
       : `Here's what the document says about ${esc(it.topic)}:`;
     a.innerHTML = `<p class="say">${lead}</p>` + ps.map(p => quote(p.text, bodyRange(p), null, p)).join("");
     return { kind: "about", sections: secs };
