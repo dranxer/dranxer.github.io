@@ -3,87 +3,167 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PDF Question-Answering (RAG) — live in your browser</title>
-<meta name="description" content="Ask questions about a PDF. Retrieval (MiniLM + exact vector search) feeds a SQuAD2 BERT reader, all running in your browser.">
+<title>Ask a PDF — retrieval + extractive QA in your browser</title>
+<meta name="description" content="Upload a PDF, ask a question, and get the exact sentence that answers it. MiniLM retrieval feeds a BERT SQuAD2 reader, running in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
 <style>
-  :root{--bg:#0A0D13;--panel:#11151E;--fg:#D8DEE9;--dim:#7A8394;--border:#1D2430;--amber:#E9A23B;--green:#7BC67B;--red:#E06C6C;--cyan:#5CC8D8;
-    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace}
-  @media (prefers-color-scheme:light){:root{--bg:#F4F6F8;--panel:#FFFFFF;--fg:#1B212B;--dim:#5F6878;--border:#D5DBE3;--amber:#A85E0B;--green:#2E7D32;--red:#C0392B;--cyan:#127885}}
+  :root{
+    --desk:#E9EDF2; --page:#FFFFFF; --ink:#1C2733; --muted:#5B6878; --rule:#D3DAE3;
+    --pen:#1F5FBF; --hl:#FFE14D; --hl-ink:#1C2733; --bad:#B42318; --good:#1E7A46;
+    --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --serif:"Source Serif 4",Georgia,"Times New Roman",serif;
+    --shadow:0 1px 2px rgba(28,39,51,.06),0 8px 24px rgba(28,39,51,.08);
+  }
+  @media (prefers-color-scheme:dark){:root{
+    --desk:#12171E; --page:#1A212B; --ink:#E6EBF1; --muted:#93A0B0; --rule:#2A3440;
+    --pen:#8AB6FF; --hl:#E8C200; --hl-ink:#12171E; --bad:#FF8A80; --good:#6FD39B;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
+  }}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--mono);font-size:14px;line-height:1.55}
-  main{max-width:860px;margin:0 auto;padding:32px 18px 60px}
-  h1{font-size:20px;margin:0 0 4px;color:var(--amber)}
-  .sub{color:var(--dim);margin:0 0 6px}
-  .sub a,footer a{color:var(--cyan)}
-  .pipe{color:var(--dim);font-size:12px;margin:0 0 20px}
-  .pipe b{color:var(--fg);font-weight:600}
-  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;margin-bottom:16px}
-  .step{color:var(--dim);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px}
-  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  input[type=text]{flex:1;min-width:220px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:9px 11px;outline:none}
-  input[type=text]:focus{border-color:var(--amber)}
-  input[type=file]{font:inherit;color:var(--dim)}
-  button{font:inherit;color:var(--amber);background:transparent;border:1px solid var(--amber);border-radius:7px;padding:8px 14px;cursor:pointer}
-  button.ghost{color:var(--dim);border-color:var(--border)}
-  button:hover:not(:disabled){background:rgba(233,162,59,.12)}
-  button:disabled{opacity:.45;cursor:not-allowed}
-  .msg{margin-top:10px;color:var(--dim);min-height:1.5em;white-space:pre-wrap}
-  .msg.ok{color:var(--green)}.msg.err{color:var(--red)}
-  .bar{height:4px;background:var(--border);border-radius:2px;margin-top:8px;overflow:hidden;display:none}
-  .bar i{display:block;height:100%;width:0;background:var(--amber);transition:width .2s}
-  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-  .chips button{font-size:12px;padding:4px 9px;color:var(--dim);border:1px dashed var(--border)}
-  .answer{font-size:18px;font-weight:700;color:var(--green);margin:4px 0 6px}
-  .meta{color:var(--dim);font-size:12.5px}
-  blockquote{margin:12px 0 0;padding:10px 12px;border-left:3px solid var(--amber);background:var(--bg);border-radius:4px;white-space:pre-wrap;font-size:12.5px;color:var(--dim)}
-  mark{background:rgba(233,162,59,.3);color:var(--fg);border-radius:2px}
-  details{margin-top:10px;color:var(--dim);font-size:12.5px}
-  details li{margin:6px 0}
-  .hidden{display:none}
-  footer{color:var(--dim);font-size:12px;margin-top:26px}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--desk);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+  a{color:var(--pen)}
+  :focus-visible{outline:2px solid var(--pen);outline-offset:2px;border-radius:4px}
+
+  .wrap{max-width:1120px;margin:0 auto;padding:40px 24px 64px}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;margin-bottom:28px}
+  h1{font:600 clamp(28px,4vw,40px)/1.1 var(--sans);letter-spacing:-.02em;margin:0 0 8px}
+  .lede{margin:0;color:var(--muted);max-width:60ch}
+  .src{font-size:14px;color:var(--muted);text-decoration:none;border-bottom:1px solid var(--rule);padding-bottom:2px}
+  .src:hover{color:var(--pen);border-color:var(--pen)}
+
+  .grid{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);gap:28px;align-items:start}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+
+  .panel{display:flex;flex-direction:column;gap:20px}
+  .group{display:flex;flex-direction:column;gap:10px}
+  .group h2{font:600 15px/1.3 var(--sans);margin:0}
+  .hint{font-size:13.5px;color:var(--muted);margin:0}
+
+  .drop{display:flex;flex-direction:column;align-items:flex-start;gap:6px;border:1.5px dashed var(--rule);border-radius:10px;padding:16px;background:transparent;cursor:pointer;transition:border-color .15s,background .15s;color:var(--ink);font:inherit;text-align:left;width:100%}
+  .drop:hover,.drop.over{border-color:var(--pen);background:color-mix(in srgb,var(--pen) 6%,transparent)}
+  .drop strong{font-weight:600}
+  .drop span{font-size:13.5px;color:var(--muted)}
+  .drop input{display:none}
+  .linkbtn{background:none;border:0;padding:0;font:inherit;font-size:14px;color:var(--pen);cursor:pointer;text-decoration:underline;text-underline-offset:3px;align-self:flex-start}
+  .linkbtn:disabled{color:var(--muted);cursor:not-allowed;text-decoration:none}
+
+  .doc{display:none;font-size:14px;border-left:3px solid var(--pen);padding:2px 0 2px 12px}
+  .doc.on{display:block}
+  .doc b{font-weight:600}
+
+  .ask{display:flex;gap:8px}
+  .ask input{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:8px;padding:11px 12px}
+  .ask input:focus{outline:none;border-color:var(--pen);box-shadow:0 0 0 3px color-mix(in srgb,var(--pen) 18%,transparent)}
+  .btn{font:600 15px var(--sans);color:#fff;background:var(--pen);border:0;border-radius:8px;padding:0 18px;cursor:pointer}
+  @media (prefers-color-scheme:dark){.btn{color:#0E141B}}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .suggest{display:none;flex-wrap:wrap;gap:6px}
+  .suggest.on{display:flex}
+  .suggest button{font:inherit;font-size:13.5px;color:var(--ink);background:var(--page);border:1px solid var(--rule);border-radius:999px;padding:5px 12px;cursor:pointer}
+  .suggest button:hover{border-color:var(--pen);color:var(--pen)}
+
+  .status{font-size:14px;color:var(--muted);min-height:1.4em}
+  .status.err{color:var(--bad)}
+  .meter{height:3px;border-radius:2px;background:var(--rule);overflow:hidden;display:none}
+  .meter.on{display:block}
+  .meter i{display:block;height:100%;width:0;background:var(--pen);transition:width .25s}
+
+  .answer{display:none;background:var(--page);border-radius:12px;padding:18px 18px 16px;box-shadow:var(--shadow)}
+  .answer.on{display:block}
+  .answer h2{font:500 13.5px var(--sans);color:var(--muted);margin:0 0 6px}
+  .answer p.a{font:600 22px/1.3 var(--sans);letter-spacing:-.01em;margin:0 0 14px}
+  .conf{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
+  .conf .bar{height:6px;border-radius:3px;background:var(--rule);overflow:hidden}
+  .conf .bar i{display:block;height:100%;background:var(--good)}
+
+  /* the page: the passage the answer was read from */
+  .sheet{position:relative;background:var(--page);border-radius:4px;box-shadow:var(--shadow);padding:44px clamp(24px,5vw,56px) 52px;min-height:420px}
+  .sheet::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--rule);border-radius:4px 0 0 4px}
+  .sheet .where{font-size:13px;color:var(--muted);margin:0 0 18px}
+  .passage{font:400 19px/1.75 var(--serif);margin:0;white-space:pre-wrap;max-width:68ch}
+  .passage mark{color:var(--hl-ink);background:linear-gradient(transparent 8%,var(--hl) 8%,var(--hl) 92%,transparent 92%) no-repeat 0 0/0% 100%;padding:0 .08em;border-radius:2px;animation:sweep .7s .1s cubic-bezier(.2,.7,.2,1) forwards}
+  @keyframes sweep{to{background-size:100% 100%}}
+  @media (prefers-reduced-motion:reduce){.passage mark{animation:none;background-size:100% 100%}}
+  .empty{color:var(--muted);font:400 18px/1.6 var(--serif);max-width:42ch}
+  .others{margin-top:20px;display:none}
+  .others.on{display:block}
+  .others h3{font:500 13.5px var(--sans);color:var(--muted);margin:0 0 8px}
+  .others ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px}
+  .others li{font:400 15px/1.6 var(--serif);color:var(--muted)}
+
+  .how{margin-top:40px;border-top:1px solid var(--rule);padding-top:22px;font-size:14px;color:var(--muted)}
+  .how h2{font:600 15px var(--sans);color:var(--ink);margin:0 0 12px}
+  .how ol{margin:0;padding-left:20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 28px}
+  .how b{color:var(--ink);font-weight:600}
+  .how p{margin:14px 0 0;max-width:80ch}
 </style>
 </head>
 <body>
-<main>
-  <h1>PDF Question-Answering (RAG)</h1>
-  <p class="sub">Ask a question about any PDF and get the exact answer span with the passage it came from. Runs entirely in your browser — your PDF never leaves this tab.
-    · <a href="https://github.com/dranxer/pdf-qa-rag" target="_blank" rel="noopener">source on GitHub</a></p>
-  <p class="pipe">pipeline: <b>pdf.js</b> text → recursive chunker (800 chars, 120 overlap) → <b>all-MiniLM-L6-v2</b> embeddings → exact cosine search, top 4 → <b>BERT-base SQuAD2</b> extractive reader → best span</p>
-
-  <div class="card">
-    <div class="step">1 · Index a PDF</div>
-    <div class="row">
-      <input type="file" id="file" accept="application/pdf,.pdf">
-      <button id="upload">Index this PDF</button>
-      <button id="sample" class="ghost">or use the sample PDF</button>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Ask a PDF</h1>
+      <p class="lede">Upload a document, ask a question, and get the exact words that answer it, highlighted where they appear. Everything runs in your browser; the PDF never leaves this tab.</p>
     </div>
-    <div class="bar" id="bar"><i id="barfill"></i></div>
-    <div class="msg" id="imsg">First run downloads the two models (~23 MB + ~110 MB); after that they are cached by your browser.</div>
+    <a class="src" href="https://github.com/dranxer/pdf-qa-rag" target="_blank" rel="noopener">Source on GitHub</a>
+  </header>
+
+  <div class="grid">
+    <section class="panel" aria-label="Ask a question">
+      <div class="group">
+        <h2>Document</h2>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept="application/pdf,.pdf">
+          <strong>Choose a PDF or drop it here</strong>
+          <span>Text PDFs up to 20 MB</span>
+        </label>
+        <button class="linkbtn" id="sample">Use the sample PDF instead</button>
+        <div class="doc" id="doc"></div>
+        <div class="meter" id="bar"><i id="barfill"></i></div>
+        <div class="status" id="imsg" role="status">The first run downloads two models (about 130 MB). Your browser keeps them for next time.</div>
+      </div>
+
+      <div class="group">
+        <h2>Question</h2>
+        <div class="ask">
+          <input id="q" placeholder="What does the document say about…" autocomplete="off" aria-label="Question">
+          <button class="btn" id="ask" disabled>Ask</button>
+        </div>
+        <div class="suggest" id="examples"></div>
+        <div class="status" id="amsg" role="status"></div>
+      </div>
+
+      <div class="answer" id="result" aria-live="polite">
+        <h2>Answer</h2>
+        <p class="a" id="ans"></p>
+        <div class="conf"><span>Reader confidence</span><span class="bar"><i id="confbar"></i></span><span id="conf"></span></div>
+      </div>
+    </section>
+
+    <section aria-label="Source passage">
+      <article class="sheet">
+        <p class="where" id="where">Source passage</p>
+        <p class="passage" id="src"><span class="empty">The passage your answer comes from will appear here, with the answer highlighted.</span></p>
+        <div class="others" id="others"><h3>Other passages the search returned</h3><ol id="olist"></ol></div>
+      </article>
+    </section>
   </div>
 
-  <div class="card">
-    <div class="step">2 · Ask a question</div>
-    <div class="row">
-      <input type="text" id="q" placeholder="Ask something the PDF answers…" autocomplete="off">
-      <button id="ask" disabled>Ask</button>
-    </div>
-    <div class="chips hidden" id="examples"></div>
-    <div class="msg" id="amsg"></div>
-  </div>
-
-  <div class="card hidden" id="result">
-    <div class="step">Answer</div>
-    <div class="answer" id="ans"></div>
-    <div class="meta" id="conf"></div>
-    <blockquote id="src"></blockquote>
-    <details id="others"><summary>other retrieved passages</summary><ol id="olist"></ol></details>
-  </div>
-
-  <footer>Browser edition of the Python/FastAPI service in the repo. Differences: exact cosine search over normalized embeddings
-    (what a flat FAISS index does) instead of the FAISS library, and the reader is
-    <a href="https://huggingface.co/onnx-community/bert-base-uncased-squad2-ONNX" target="_blank" rel="noopener">deepset/bert-base-uncased-squad2</a>
-    (int8 ONNX) because the cased checkpoint the server uses has no browser build.</footer>
-</main>
+  <section class="how">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>Extract</b> the text of every page with pdf.js.</li>
+      <li><b>Chunk</b> it into 800-character pieces with 120 characters of overlap.</li>
+      <li><b>Embed</b> each chunk with all-MiniLM-L6-v2.</li>
+      <li><b>Retrieve</b> the 4 chunks closest to the question by cosine similarity.</li>
+      <li><b>Read</b> each with a BERT model fine-tuned on SQuAD 2.0 and keep the best answer span.</li>
+    </ol>
+    <p>This is the browser build of a FastAPI + LangChain + FAISS service; the server code, CLI and Docker setup are in the repository.</p>
+  </section>
+</div>
 
 <script type="module">
 import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
@@ -99,27 +179,25 @@ const SAMPLE_QS = ["Which vector store is used for retrieval?", "What is the rea
   "Which framework serves the API?", "What does the system return with every answer?"];
 
 const $ = id => document.getElementById(id);
-let extractor = null, reader = null, index = null;   // index = {chunks: string[], vecs: Float32Array[]}
+let extractor = null, reader = null, index = null;   // index = {chunks, vecs, name}
 
-function msg(id, text, cls) { const m = $(id); m.textContent = text; m.className = "msg" + (cls ? " " + cls : ""); }
-function busy(b) { ["upload", "sample", "ask"].forEach(id => $(id).disabled = b || (id === "ask" && !index)); }
-function bar(p) { $("bar").style.display = p == null ? "none" : "block"; $("barfill").style.width = (p || 0) + "%"; }
+function msg(id, text, cls) { const m = $(id); m.textContent = text; m.className = "status" + (cls ? " " + cls : ""); }
+function busy(b) { $("ask").disabled = b || !index; $("sample").disabled = b; $("file").disabled = b; }
+function bar(p) { $("bar").classList.toggle("on", p != null); $("barfill").style.width = (p || 0) + "%"; }
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
-// ---- models (lazy, downloaded once, then cached by the browser) ----
 function progress(label) {
-  return p => { if (p.status === "progress" && p.file && /onnx/.test(p.file)) { bar(p.progress); msg("imsg", `Downloading ${label}… ${Math.round(p.progress)}%`); } };
+  return p => { if (p.status === "progress" && p.file && /onnx/.test(p.file)) { bar(p.progress); msg("imsg", `Downloading the ${label}… ${Math.round(p.progress)}%`); } };
 }
 async function getExtractor() {
-  if (!extractor) extractor = await pipeline("feature-extraction", EMBED_MODEL, { dtype: "q8", progress_callback: progress("embedding model (MiniLM)") });
+  if (!extractor) extractor = await pipeline("feature-extraction", EMBED_MODEL, { dtype: "q8", progress_callback: progress("search model") });
   return extractor;
 }
 async function getReader() {
-  if (!reader) reader = await pipeline("question-answering", READER_MODEL, { dtype: "q8", progress_callback: progress("reader model (BERT SQuAD2)") });
+  if (!reader) reader = await pipeline("question-answering", READER_MODEL, { dtype: "q8", progress_callback: progress("reading model") });
   return reader;
 }
 
-// ---- 1. extract ----
 async function extractText(buf) {
   const pdf = await pdfjs.getDocument({ data: buf }).promise;
   const pages = [];
@@ -127,10 +205,10 @@ async function extractText(buf) {
     const tc = await (await pdf.getPage(i)).getTextContent();
     pages.push(tc.items.map(it => it.str + (it.hasEOL ? "\n" : "")).join(""));
   }
-  return pages.join("\n\n").trim();
+  return { text: pages.join("\n\n").trim(), pages: pdf.numPages };
 }
 
-// ---- 2. chunk: same algorithm as LangChain's RecursiveCharacterTextSplitter ----
+// Same algorithm as LangChain's RecursiveCharacterTextSplitter (verified chunk-for-chunk)
 function merge(splits, sep) {
   const docs = []; let cur = [], total = 0;
   for (const d of splits) {
@@ -165,39 +243,48 @@ function splitText(text, seps) {
   return out;
 }
 
-// ---- 3. embed + index ----
 async function embed(texts) {
   const ex = await getExtractor();
   const out = await ex(texts, { pooling: "mean", normalize: true });
   return out.tolist().map(v => Float32Array.from(v));
 }
-async function buildIndex(buf, label) {
-  busy(true); $("result").classList.add("hidden");
+
+function resetSheet(text) {
+  $("where").textContent = "Source passage";
+  $("src").innerHTML = `<span class="empty">${esc(text)}</span>`;
+  $("others").classList.remove("on"); $("result").classList.remove("on");
+}
+
+async function buildIndex(buf, name, isSample) {
+  busy(true); resetSheet("Reading the document…"); $("doc").classList.remove("on");
   try {
     msg("imsg", "Extracting text…");
-    const text = await extractText(buf);
-    if (!text) throw new Error("No extractable text in this PDF (is it a scanned image?).");
+    const { text, pages } = await extractText(buf);
+    if (!text) throw new Error("This PDF has no selectable text (it may be a scan). Try a PDF you can copy text from.");
     const chunks = splitText(text, SEPARATORS);
     const vecs = [];
     for (let i = 0; i < chunks.length; i += 16) {
-      msg("imsg", `Embedding chunks ${i + 1}–${Math.min(i + 16, chunks.length)} of ${chunks.length}…`);
+      msg("imsg", `Indexing passages ${i + 1}–${Math.min(i + 16, chunks.length)} of ${chunks.length}…`);
       vecs.push(...await embed(chunks.slice(i, i + 16)));
       bar(100 * Math.min(i + 16, chunks.length) / chunks.length);
     }
-    index = { chunks, vecs };
-    await getReader();                         // warm the reader so the first question is fast
+    index = { chunks, vecs, name };
+    msg("imsg", "Loading the reading model…");
+    await getReader();
     bar(null);
-    msg("imsg", `Indexed ${chunks.length} chunk(s) from ${label} (${text.length.toLocaleString()} characters). Ask away.`, "ok");
-    $("examples").classList.toggle("hidden", label !== "the sample PDF");
+    $("doc").innerHTML = `<b>${esc(name)}</b><br>${pages} page${pages > 1 ? "s" : ""}, ${chunks.length} passage${chunks.length > 1 ? "s" : ""} indexed`;
+    $("doc").classList.add("on");
+    msg("imsg", "");
+    resetSheet("Ask a question to see where the answer comes from.");
+    $("examples").classList.toggle("on", !!isSample);
     $("q").focus();
-  } catch (e) { bar(null); msg("imsg", e.message || String(e), "err"); index = null; }
+  } catch (e) { bar(null); index = null; msg("imsg", e.message || String(e), "err"); resetSheet("No document loaded."); }
   busy(false);
 }
 
-// ---- 4 + 5. retrieve + read ----
 async function ask() {
   const q = $("q").value.trim(); if (!q || !index) return;
-  busy(true); msg("amsg", "Retrieving top passages and running the BERT reader…");
+  busy(true); msg("amsg", "Searching the document and reading the best passages…");
   try {
     const [qv] = await embed([q]);
     const scored = index.vecs.map((v, i) => { let s = 0; for (let k = 0; k < v.length; k++) s += v.at(k) * qv.at(k); return { i, s }; })
@@ -207,30 +294,42 @@ async function ask() {
     for (const { i, s } of scored) {
       const ctx = index.chunks.at(i);
       const r = await qa(q, ctx);
-      const cand = { answer: r.answer, score: r.score, ctx, sim: s };
+      const cand = { answer: r.answer, score: r.score, ctx, i, sim: s };
       all.push(cand);
       if (!best || cand.score > best.score) best = cand;
     }
     // the uncased reader returns lower-cased text: show the original span from the passage
-    const at = best.ctx.toLowerCase().indexOf(best.answer.toLowerCase().trim());
-    const shown = at >= 0 ? best.ctx.slice(at, at + best.answer.trim().length) : best.answer;
-    $("ans").textContent = shown || "(no answer found)";
-    $("conf").textContent = `confidence ${(best.score * 100).toFixed(1)}% · retrieval similarity ${best.sim.toFixed(3)}`;
+    const target = best.answer.toLowerCase().trim();
+    const at = target ? best.ctx.toLowerCase().indexOf(target) : -1;
+    const shown = at >= 0 ? best.ctx.slice(at, at + target.length) : best.answer;
+    $("ans").textContent = shown || "No answer found in the retrieved passages.";
+    const pct = Math.round(best.score * 1000) / 10;
+    $("conf").textContent = `${pct}%`; $("confbar").style.width = `${Math.max(2, Math.min(100, pct))}%`;
+    $("result").classList.add("on");
+    $("where").textContent = `Passage ${best.i + 1} of ${index.chunks.length} in ${index.name}`;
     $("src").innerHTML = at >= 0 ? esc(best.ctx.slice(0, at)) + "<mark>" + esc(shown) + "</mark>" + esc(best.ctx.slice(at + shown.length)) : esc(best.ctx);
-    $("olist").innerHTML = all.filter(c => c !== best).map(c => `<li>${esc(c.ctx.slice(0, 240))}${c.ctx.length > 240 ? "…" : ""} <i>(reader ${(c.score * 100).toFixed(1)}%)</i></li>`).join("");
-    $("result").classList.remove("hidden"); msg("amsg", "");
+    const rest = all.filter(c => c !== best);
+    $("olist").innerHTML = rest.map(c => `<li>${esc(c.ctx.slice(0, 220))}${c.ctx.length > 220 ? "…" : ""}</li>`).join("");
+    $("others").classList.toggle("on", rest.length > 0);
+    msg("amsg", "");
   } catch (e) { msg("amsg", e.message || String(e), "err"); }
   busy(false);
 }
 
-$("upload").onclick = async () => {
-  const f = $("file").files[0]; if (!f) { msg("imsg", "Choose a PDF first.", "err"); return; }
-  if (f.size > 20 * 1024 * 1024) { msg("imsg", "PDF too large (limit 20 MB).", "err"); return; }
-  buildIndex(new Uint8Array(await f.arrayBuffer()), f.name);
-};
+async function openFile(f) {
+  if (!f) return;
+  if (!/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { msg("imsg", "That isn't a PDF. Choose a .pdf file.", "err"); return; }
+  if (f.size > 20 * 1024 * 1024) { msg("imsg", "This PDF is over 20 MB. Choose a smaller file.", "err"); return; }
+  buildIndex(new Uint8Array(await f.arrayBuffer()), f.name, false);
+}
+$("file").addEventListener("change", e => openFile(e.target.files[0]));
+const drop = $("drop");
+["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => openFile(e.dataTransfer.files[0]));
 $("sample").onclick = async () => {
   const buf = new Uint8Array(await (await fetch("sample.pdf")).arrayBuffer());
-  buildIndex(buf, "the sample PDF");
+  buildIndex(buf, "sample.pdf (this project's README)", true);
 };
 SAMPLE_QS.forEach(q => { const b = document.createElement("button"); b.textContent = q; b.onclick = () => { $("q").value = q; ask(); }; $("examples").appendChild(b); });
 $("ask").onclick = ask;
