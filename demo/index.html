@@ -126,6 +126,8 @@ var PROJECTS={
     desc:"<b>Leader election</b>, <b>log replication</b>, persistence and <b>snapshots</b>, driven by a deterministic fault-injecting network. The demo crashes the leader and partitions the cluster to show that split-brain cannot happen.",
     actions:[["Run demo","raft_demo()","python scripts/demo.py",1],["Run tests","tests('raftkv')","python -m pytest -v"]]}
 };
+var ONLY="";
+if(ONLY&&PROJECTS[ONLY]){Object.keys(PROJECTS).forEach(function(k){if(k!==ONLY)delete PROJECTS[k];});document.title=ONLY+" — live demo · Yash Tewari";}
 var EXAMPLES=["SELECT * FROM accounts;","SELECT owner, balance FROM accounts WHERE balance > 1000;",
   "BEGIN; UPDATE accounts SET balance = 0 WHERE id = 1; SELECT * FROM accounts WHERE id = 1;",
   "ROLLBACK; SELECT * FROM accounts WHERE id = 1;","INSERT INTO accounts VALUES (4, 'yash', 9000);",".tables"];
@@ -223,7 +225,8 @@ $("sqlgo").onclick=sqlRun;
 $("sql").addEventListener("keydown",function(e){ if(e.key==="Enter"){e.preventDefault();sqlRun();} });
 EXAMPLES.forEach(function(q){ var b=document.createElement("button"); b.textContent=q; b.onclick=function(){ $("sql").value=q; sqlRun(); }; $("ex").appendChild(b); });
 
-var start=(location.hash||"").slice(1); select(PROJECTS[start]?start:"minikafka");
+if(Object.keys(PROJECTS).length===1) tabs.style.display="none";
+var start=(location.hash||"").slice(1); select(PROJECTS[start]?start:Object.keys(PROJECTS)[0]);
 function autorun(){ /* user starts demos themselves */ }
 })();
 </script>
