@@ -78,6 +78,10 @@
   .conf{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;font-size:13px;color:var(--muted)}
   .conf .bar{height:6px;border-radius:3px;background:var(--rule);overflow:hidden}
   .conf .bar i{display:block;height:100%;background:var(--good)}
+  .conf .bar i.low{background:var(--muted)}
+  .answer p.a.low{color:var(--muted)}
+  .lownote{display:none;margin:12px 0 0;font-size:13.5px;color:var(--muted)}
+  .lownote.on{display:block}
 
   /* the page: the passage the answer was read from */
   .sheet{position:relative;background:var(--page);border-radius:4px;box-shadow:var(--shadow);padding:44px clamp(24px,5vw,56px) 52px;min-height:420px}
@@ -140,6 +144,7 @@
         <h2>Answer</h2>
         <p class="a" id="ans"></p>
         <div class="conf"><span>Reader confidence</span><span class="bar"><i id="confbar"></i></span><span id="conf"></span></div>
+        <p class="lownote" id="lownote">Low confidence: the document may not answer this directly. Check the highlighted passage, or rephrase the question.</p>
       </div>
     </section>
 
@@ -184,6 +189,16 @@ let extractor = null, reader = null, index = null;   // index = {chunks, vecs, n
 function msg(id, text, cls) { const m = $(id); m.textContent = text; m.className = "status" + (cls ? " " + cls : ""); }
 function busy(b) { $("ask").disabled = b || !index; $("sample").disabled = b; $("file").disabled = b; }
 function bar(p) { $("bar").classList.toggle("on", p != null); $("barfill").style.width = (p || 0) + "%"; }
+function locate(ctx, ans) {
+  const keep = /[\p{L}\p{N}]/u;
+  const target = Array.from(ans.toLowerCase()).filter(c => keep.test(c)).join("");
+  if (!target) return null;
+  let flat = ""; const pos = [];
+  for (let i = 0; i < ctx.length; i++) { const c = ctx.charAt(i); if (keep.test(c)) { flat += c.toLowerCase(); pos.push(i); } }
+  const at = flat.indexOf(target);
+  if (at < 0) return null;
+  return [pos.at(at), pos.at(at + target.length - 1) + 1];
+}
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
 function progress(label) {
@@ -298,16 +313,20 @@ async function ask() {
       all.push(cand);
       if (!best || cand.score > best.score) best = cand;
     }
-    // the uncased reader returns lower-cased text: show the original span from the passage
-    const target = best.answer.toLowerCase().trim();
-    const at = target ? best.ctx.toLowerCase().indexOf(target) : -1;
-    const shown = at >= 0 ? best.ctx.slice(at, at + target.length) : best.answer;
-    $("ans").textContent = shown || "No answer found in the retrieved passages.";
+    // The reader returns lower-cased, re-tokenized text ("gmail. com"), so locate it in the
+    // original passage by comparing letters and digits only, and show the original words.
+    const span = locate(best.ctx, best.answer);
+    const shown = span ? best.ctx.slice(span[0], span[1]) : best.answer.trim();
     const pct = Math.round(best.score * 1000) / 10;
+    const low = best.score < 0.05;
+    $("ans").textContent = shown || "No answer found in the retrieved passages.";
+    $("ans").classList.toggle("low", low);
+    $("lownote").classList.toggle("on", low);
     $("conf").textContent = `${pct}%`; $("confbar").style.width = `${Math.max(2, Math.min(100, pct))}%`;
+    $("confbar").classList.toggle("low", low);
     $("result").classList.add("on");
     $("where").textContent = `Passage ${best.i + 1} of ${index.chunks.length} in ${index.name}`;
-    $("src").innerHTML = at >= 0 ? esc(best.ctx.slice(0, at)) + "<mark>" + esc(shown) + "</mark>" + esc(best.ctx.slice(at + shown.length)) : esc(best.ctx);
+    $("src").innerHTML = span ? esc(best.ctx.slice(0, span[0])) + "<mark>" + esc(shown) + "</mark>" + esc(best.ctx.slice(span[1])) : esc(best.ctx);
     const rest = all.filter(c => c !== best);
     $("olist").innerHTML = rest.map(c => `<li>${esc(c.ctx.slice(0, 220))}${c.ctx.length > 220 ? "…" : ""}</li>`).join("");
     $("others").classList.toggle("on", rest.length > 0);
