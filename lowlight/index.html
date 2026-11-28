@@ -103,13 +103,13 @@
         <li><b>Three resolutions at once.</b> Each block processes the image at full, half and quarter size, so it sees fine texture and overall lighting together.</li>
         <li><b>Attention where it matters.</b> Channel and spatial attention reweight features in every branch; multi-head self-attention at the quarter scale lets distant parts of the scene inform each other.</li>
         <li><b>Learned fusion.</b> Selective kernel fusion learns how much each scale should contribute.</li>
-        <li><b>Residual output.</b> The network predicts a correction on top of the input, trained with a Charbonnier loss.</li>
+        <li><b>Residual output.</b> The network predicts a correction on top of the input, trained with a Charbonnier + SSIM loss.</li>
       </ul>
     </div>
     <div>
       <h2>In this demo</h2>
-      <p>The network runs at 256 pixels on the long side with ONNX Runtime (WebAssembly) and works out how much each region of the photo needs to be brightened. That brightening map is smoothed along the photo's edges and applied at full resolution to a denoised copy of your photo, so its colours and fine detail are kept. White balance, levels and colour noise are corrected last.</p>
-      <p>The demo model has 32 base filters and was trained on dark/bright photo pairs made from the Kodak photo set with varied exposure, gamma, colour cast and sensor noise. The training script in the repository takes any paired dataset, including LOL.</p>
+      <p>The network runs at 256 pixels on the long side with ONNX Runtime (WebAssembly) and decides the brightness and colour of the result. That is carried back to full resolution along the photo's own edges, so the fine detail of your photo is kept, with noise smoothed where it is brightened most.</p>
+      <p>The model has 32 base filters (439k parameters) and was trained on the <a href="https://daooshee.github.io/BMVC2018website/" target="_blank" rel="noopener">LOL dataset</a>, 485 real low-light / normal-light photo pairs, in about an hour on a Colab T4. On the standard LOL eval15 test split it scores <b>21.0 dB PSNR</b> and <b>0.81 SSIM</b> (the dark inputs score 7.8 dB). The <a href="https://github.com/dranxer/low-light-image-enhancement/blob/main/notebooks/train_lol.ipynb" target="_blank" rel="noopener">training notebook</a> is in the repository.</p>
     </div>
   </section>
   <p class="credits">Sample photos: three low-light scenes from the <a href="https://github.com/weichen582/RetinexNet" target="_blank" rel="noopener">RetinexNet</a> repository (MIT licence) and one darkened image from the Kodak photo set.</p>
@@ -120,7 +120,7 @@ import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/o
 ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/";
 ort.env.wasm.numThreads = 1;
 
-const MODEL_URL = "model/lowlight.onnx";
+const MODEL_URL = "model/lowlight.onnx?v=lol1";
 const MODEL_SIDE = 256;          // long side the network runs at
 const MAX_DISPLAY = 1600;        // long side of the displayed / downloadable result
 const SAMPLES = [["room", "Bookshelf at night"], ["shelf", "Toy shelf"], ["corridor", "Dark hall"], ["house", "House at dusk"]];
@@ -219,68 +219,36 @@ function upsample1(src, w, h, W, H) {         // bilinear (pixel centres)
   }
   return out;
 }
-const LR = 0.299, LG = 0.587, LB = 0.114, MAXLOG = Math.log(30);
+const LR = 0.299, LG = 0.587, LB = 0.114, D = 0.02;
 
-/** full: RGBA bytes (W*H*4); small/out: RGB floats 0..1 (w*h*3). Returns RGBA bytes. */
+/** full: RGBA bytes (W*H*4); small/out: RGB floats 0..1 (w*h*3). Returns RGBA bytes.
+ *  The network's output sets brightness and colour; the full-size photo supplies the fine detail. */
 function enhancePost(full, W, H, small, out, w, h) {
   const n = W * H, m = w * h;
-  // 1. how much the network brightened each region (log gain), smoothed edge-aware at low resolution
-  const gl = new Float32Array(m), lg = new Float32Array(m);
+  // 1. at network resolution: how much each region was brightened, and the colour the network chose
+  const lg = new Float32Array(m), ratio = [new Float32Array(m), new Float32Array(m), new Float32Array(m)];
   for (let i = 0, j = 0; i < m; i++, j += 3) {
-    const ls = LR * small[j] + LG * small[j + 1] + LB * small[j + 2], lo = LR * out[j] + LG * out[j + 1] + LB * out[j + 2];
-    gl[i] = Math.log(ls + 0.01);
-    lg[i] = Math.log(Math.min(30, Math.max(1, (lo + 0.01) / (ls + 0.01))));
+    const o = [0, 1, 2].map(c => Math.min(1, Math.max(0, out[j + c])));
+    const ls = LR * small[j] + LG * small[j + 1] + LB * small[j + 2], lo = LR * o[0] + LG * o[1] + LB * o[2];
+    lg[i] = Math.log((lo + D) / (ls + D));
+    for (let c = 0; c < 3; c++) ratio[c][i] = (o[c] + D) / (lo + D);
   }
-  const lgS = guided(guideStats(gl, w, h, Math.max(2, Math.round(10 * w / 256))), lg, 0.05);
-  const gainSmall = new Float32Array(m);
-  for (let i = 0; i < m; i++) gainSmall[i] = Math.min(MAXLOG, Math.max(0, lgS[i]));
-  // 2. bring it to full resolution and let it follow the photo's edges
-  const lgUp = upsample1(gainSmall, w, h, W, H);
-  const Lf = new Float32Array(n), logLf = new Float32Array(n), R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  const ratioS = ratio.map(r => boxBlur(r, w, h, 1));
+  // 2. bring both to full size along the photo's own edges
+  const Lf = new Float32Array(n), logLf = new Float32Array(n);
   for (let i = 0, p = 0; i < n; i++, p += 4) {
-    R[i] = full[p] / 255; G[i] = full[p + 1] / 255; B[i] = full[p + 2] / 255;
-    Lf[i] = LR * R[i] + LG * G[i] + LB * B[i]; logLf[i] = Math.log(Lf[i] + 0.01);
+    Lf[i] = (LR * full[p] + LG * full[p + 1] + LB * full[p + 2]) / 255; logLf[i] = Math.log(Lf[i] + D);
   }
-  const lgF = guided(guideStats(logLf, W, H, 4), lgUp, 0.02);
-  const gain = new Float32Array(n);
-  for (let i = 0; i < n; i++) gain[i] = Math.exp(Math.min(MAXLOG, Math.max(0, lgF[i])));
-  // 3. denoise the photo edge-aware (more where it is boosted more) and apply the gain, keeping its colours
-  const gL = guideStats(Lf, W, H, 3), epsDn = Math.pow(0.028, 2), gL2 = guideStats(Lf, W, H, 6), epsHi = Math.pow(0.06, 2);
-  const sm = [guided(gL, R, epsDn), guided(gL, G, epsDn), guided(gL, B, epsDn)], ch = [R, G, B];
-  const sm2 = [guided(gL2, R, epsHi), guided(gL2, G, epsHi), guided(gL2, B, epsHi)];
-  const res = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], mean = [0, 0, 0];
-  for (let i = 0; i < n; i++) {
-    const wgt = Math.min(0.9, Math.max(0, (gain[i] - 2) / 8)), strong = Math.min(0.8, Math.max(0, (gain[i] - 8) / 12));
-    for (let c = 0; c < 3; c++) {
-      const d = ch[c][i] * (1 - wgt) + sm[c][i] * wgt;
-      const v = Math.min(1, (d * (1 - strong) + sm2[c][i] * strong) * gain[i]); res[c][i] = v; mean[c] += v;
-    }
-  }
-  // 4. white balance (60% grey world), then levels: stretch 0.5th..99.6th percentile, gamma to a mean of 0.46
-  const mm = (mean[0] + mean[1] + mean[2]) / (3 * n), wb = mean.map(v => 1 + 0.6 * (mm / Math.max(v / n, 1e-3) - 1));
-  const BINS = 4096, hist = new Uint32Array(BINS), L = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) res[c][i] = Math.min(1, res[c][i] * wb[c]);
-    L[i] = LR * res[0][i] + LG * res[1][i] + LB * res[2][i];
-    hist[Math.min(BINS - 1, Math.floor(L[i] * BINS))]++;
-  }
-  const pct = q => { let acc = 0; const t = q * n; for (let b = 0; b < BINS; b++) { acc += hist[b]; if (acc >= t) return (b + 0.5) / BINS; } return 1; };
-  const lo = pct(0.005), span = Math.max(1e-3, pct(0.996) - lo);
-  let ml = 0; for (let i = 0; i < n; i++) ml += Math.min(1, Math.max(0, (L[i] - lo) / span));
-  ml /= n;
-  const gamma = Math.min(1.6, Math.max(0.6, Math.log(0.46) / Math.log(Math.max(1e-3, Math.min(0.95, ml)))));
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) res[c][i] = Math.pow(Math.min(1, Math.max(0, (res[c][i] - lo) / span)), gamma);
-    L[i] = LR * res[0][i] + LG * res[1][i] + LB * res[2][i];
-  }
-  // 5. remove colour noise: smooth the colour (not the brightness) along the image's edges
-  const gC = guideStats(L, W, H, 6), dst = new Uint8ClampedArray(n * 4);
-  const cs = [0, 1, 2].map(c => { const d = new Float32Array(n); for (let i = 0; i < n; i++) d[i] = res[c][i] - L[i]; return guided(gC, d, 0.003); });
-  // 6. saturation
+  const rad = Math.max(2, Math.round(4 * W / 600));
+  const lgF = guided(guideStats(logLf, W, H, rad), upsample1(lg, w, h, W, H), 0.01);
+  const gL = guideStats(Lf, W, H, rad);
+  const rF = ratioS.map(r => guided(gL, upsample1(r, w, h, W, H), 0.01));
+  // 3. denoise the photo's brightness where it is boosted a lot, apply the gain, then the network's colour
+  const Ld = guided(guideStats(Lf, W, H, 3), Lf, 0.032 * 0.032), dst = new Uint8ClampedArray(n * 4);
   for (let i = 0, p = 0; i < n; i++, p += 4) {
-    const v = [0, 1, 2].map(c => Math.min(1, Math.max(0, L[i] + cs[c][i])));
-    const l = LR * v[0] + LG * v[1] + LB * v[2], sat = 1.08 / (1 + Math.pow(gain[i] / 14, 2));
-    for (let c = 0; c < 3; c++) dst[p + c] = Math.round(Math.min(1, Math.max(0, l + (v[c] - l) * sat)) * 255);
+    const g = Math.exp(lgF[i]), wgt = Math.min(0.9, Math.max(0, (g - 2) / 8));
+    const L = Math.min(1.2, Math.max(0, (Lf[i] * (1 - wgt) + Ld[i] * wgt + D) * g - D));
+    for (let c = 0; c < 3; c++) dst[p + c] = Math.round(Math.min(1, Math.max(0, (L + D) * rF[c][i] - D)) * 255);
     dst[p + 3] = 255;
   }
   return dst;
@@ -311,8 +279,7 @@ async function enhance(img, label) {
     const feeds = {}; feeds[sess.inputNames[0]] = new ort.Tensor("float32", input, [1, h, w, 3]);
     const out = (await sess.run(feeds))[sess.outputNames[0]].data;
 
-    // 2. the network's result says how much to brighten each region; that gain is smoothed and applied
-    //    to a denoised copy of the photo, then colour and levels are corrected (enhancePost above)
+    // 2. keep the network's brightness and colour, and put the photo's full-resolution detail back (enhancePost)
     const full = bctx.getImageData(0, 0, W, H);
     const res = afterCtx.createImageData(W, H);
     res.data.set(enhancePost(full.data, W, H, input, out, w, h));
